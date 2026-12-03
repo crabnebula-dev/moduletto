@@ -10,8 +10,9 @@
 //! set (`examples/ct_dudect.rs`, `hw_mul64_*`). On Apple M3 and later, DIT
 //! also disables the data-memory-dependent prefetcher (GoFetch).
 //!
-//! The ML-KEM entry points in [`crate::kem`] and the ML-DSA entry points in
-//! [`crate::dsa`] run under [`with_dit`]. Code that uses the `ct_*`
+//! The ML-KEM entry points in [`crate::kem`], the ML-DSA entry points in
+//! [`crate::dsa`] and the SLH-DSA entry points in [`crate::slh`] run under
+//! [`with_dit`]. Code that uses the `ct_*`
 //! primitives of [`crate::modn_ct`] and [`crate::ntt`] on secrets should
 //! wrap the whole computation in [`with_dit`] as well; the per-operation
 //! cost of toggling the bit would dwarf the operations.

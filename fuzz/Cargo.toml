@@ -87,3 +87,10 @@ path = "fuzz_targets/fuzz_kem_encaps.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "fuzz_slh_sig_decode"
+path = "fuzz_targets/fuzz_slh_sig_decode.rs"
+test = false
+doc = false
+bench = false

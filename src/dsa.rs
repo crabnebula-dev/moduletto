@@ -1,21 +1,24 @@
-//! ML-DSA (FIPS 204) as a library API: ML-DSA-65.
+//! ML-DSA (FIPS 204) as a library API: ML-DSA-65 and ML-DSA-87.
 //!
 //! The API mirrors [`crate::kem`]: one module per parameter set, fixed-size
 //! arrays for outputs and seeds, slices for keys and signatures, and the
 //! randomness taken explicitly unless the `getrandom` feature is enabled.
 //!
-//! | | [`ml_dsa_65`] |
-//! |---|---:|
-//! | NIST security category | 3 |
-//! | (k, ℓ), η, τ, λ | (6, 5), 4, 49, 192 |
-//! | γ₁, γ₂, ω, d | 2¹⁹, (q − 1)/32, 55, 13 |
-//! | public key `pk` | 1952 |
-//! | private key `sk` | 4032 |
-//! | signature `sig` | 3309 |
+//! | | [`ml_dsa_65`] | [`ml_dsa_87`] |
+//! |---|---:|---:|
+//! | NIST security category | 3 | 5 |
+//! | (k, ℓ), η, τ, λ | (6, 5), 4, 49, 192 | (8, 7), 2, 60, 256 |
+//! | γ₁, γ₂, ω, d | 2¹⁹, (q − 1)/32, 55, 13 | 2¹⁹, (q − 1)/32, 75, 13 |
+//! | public key `pk` | 1952 | 2592 |
+//! | private key `sk` | 4032 | 4896 |
+//! | signature `sig` | 3309 | 4627 |
 //!
-//! Parameters are from FIPS 204 Table 1 and sizes from Table 2. The NIST ACVP
-//! vectors in `tests/kat/` validate the parameter set (see
-//! `tests/dsa_kat.rs`).
+//! Parameters are from FIPS 204 Table 1 and sizes from Table 2. The two
+//! parameter sets share the code: the dimensions are const generics and the
+//! other parameters are associated constants, so each set is compiled
+//! separately. The NIST ACVP vectors in `tests/kat/` validate both (see
+//! `tests/dsa_kat.rs`). Where the text below names a function of
+//! [`ml_dsa_65`], [`ml_dsa_87`] has the same one.
 //!
 //! # Interfaces
 //!
@@ -172,269 +175,341 @@ const fn sig_len(k: usize, l: usize, lambda: usize, gamma1_bits: usize, omega: u
     lambda / 4 + 32 * l * (1 + gamma1_bits) + omega + k
 }
 
-/// ML-DSA-65 (FIPS 204).
-pub mod ml_dsa_65 {
-    use super::{DsaError, MAX_CONTEXT_BYTES, MU_BYTES, RND_BYTES, SEED_BYTES};
-
-    /// Size of a public key (FIPS 204 Table 2).
-    pub const PK_BYTES: usize = super::pk_len(6);
-    /// Size of a private key (FIPS 204 Table 2).
-    pub const SK_BYTES: usize = super::sk_len(6, 5, 4);
-    /// Size of a signature (FIPS 204 Table 2).
-    pub const SIG_BYTES: usize = super::sig_len(6, 5, 192, 19, 55);
-
-    /// FIPS 204 `ML-DSA.KeyGen_internal(ξ)` (Algorithm 6): returns `(pk, sk)`.
-    ///
-    /// `xi` must be 32 bytes from a CSPRNG. The returned `sk` is secret:
-    /// wipe it when you are done with it.
-    ///
-    /// The arrays are returned by value, so the compiler may leave copies of
-    /// `sk` in the entry point's own frames, where the stack scrub does not
-    /// reach. Use [`keygen_internal_into`] to write `sk` straight into
-    /// storage you own, such as a [`zeroize::Zeroizing`] box.
-    pub fn keygen_internal(xi: &[u8; SEED_BYTES]) -> ([u8; PK_BYTES], [u8; SK_BYTES]) {
-        let mut pk = [0u8; PK_BYTES];
-        let mut sk = [0u8; SK_BYTES];
-        keygen_internal_into(xi, &mut pk, &mut sk);
-        (pk, sk)
-    }
-
-    /// FIPS 204 `ML-DSA.KeyGen_internal(ξ)` (Algorithm 6) into caller-owned
-    /// `pk` and `sk`.
-    ///
-    /// The key is encoded in place, so no copy of `sk` is left on the stack
-    /// above the scrubbed region. Both arrays are overwritten in full.
-    pub fn keygen_internal_into(
-        xi: &[u8; SEED_BYTES],
-        pk: &mut [u8; PK_BYTES],
-        sk: &mut [u8; SK_BYTES],
-    ) {
-        crate::dit::with_dit(|| {
-            super::keygen(xi, pk, sk);
-            super::scrub_stack();
-            // pk, and the copies of ρ and tr inside sk, are public.
-            super::declassify(&pk[..]);
-            super::declassify(&sk[..32]);
-            super::declassify(&sk[64..128]);
-        })
-    }
-
-    /// FIPS 204 `ML-DSA.KeyGen()` (Algorithm 1): draws ξ from the operating
-    /// system's CSPRNG and returns `(pk, sk)`. Requires the `getrandom`
-    /// feature.
-    ///
-    /// As with [`keygen_internal`], the arrays are returned by value. The
-    /// compiler may leave copies of `sk` in the entry point's own frames,
-    /// where the stack scrub does not reach. Use [`keygen_into`] to write
-    /// `sk` straight into storage you own, such as a
-    /// [`zeroize::Zeroizing`] box.
-    #[cfg(feature = "getrandom")]
-    pub fn keygen() -> Result<([u8; PK_BYTES], [u8; SK_BYTES]), DsaError> {
-        let mut pk = [0u8; PK_BYTES];
-        let mut sk = [0u8; SK_BYTES];
-        keygen_into(&mut pk, &mut sk)?;
-        Ok((pk, sk))
-    }
-
-    /// FIPS 204 `ML-DSA.KeyGen()` (Algorithm 1) into caller-owned `pk` and
-    /// `sk`, with ξ drawn from the operating system's CSPRNG. Requires the
-    /// `getrandom` feature.
-    ///
-    /// This calls [`keygen_internal_into`], so no copy of `sk` is left on
-    /// the stack above the scrubbed region. On success both arrays are
-    /// overwritten in full. If the CSPRNG fails, neither array is touched.
-    #[cfg(feature = "getrandom")]
-    pub fn keygen_into(pk: &mut [u8; PK_BYTES], sk: &mut [u8; SK_BYTES]) -> Result<(), DsaError> {
-        let mut xi = zeroize::Zeroizing::new([0u8; SEED_BYTES]);
-        super::os_random(&mut *xi)?;
-        keygen_internal_into(&xi, pk, sk);
-        Ok(())
-    }
-
-    /// FIPS 204 `ML-DSA.Sign(sk, M, ctx)` (Algorithm 2) with `rnd` supplied
-    /// by the caller.
-    ///
-    /// Pass `rnd` = 32 zero bytes for the deterministic variant, or 32 bytes
-    /// from a CSPRNG for the hedged variant. Fails with
-    /// [`DsaError::Context`] if `ctx` is longer than 255 bytes and with
-    /// [`DsaError::Length`] if `sk` is not [`SK_BYTES`] long.
-    pub fn sign(
-        sk: &[u8],
-        m: &[u8],
-        ctx: &[u8],
-        rnd: &[u8; RND_BYTES],
-    ) -> Result<[u8; SIG_BYTES], DsaError> {
-        if ctx.len() > MAX_CONTEXT_BYTES {
-            return Err(DsaError::Context);
-        }
-        // Algorithm 2 line 10: M' = 0 ‖ |ctx| ‖ ctx ‖ M, absorbed in parts.
-        let prefix = [0u8, ctx.len() as u8];
-        super::sign_entry(sk, &[&prefix, ctx, m], None, rnd)
-    }
-
-    /// Not part of the API, and not for production. [`sign`], also
-    /// returning how many rejection-loop iterations the call ran (1 when
-    /// the first candidate is accepted).
-    ///
-    /// The count is public by design (see the module documentation). This
-    /// exists for the timing harnesses. `examples/ct_dudect.rs` uses it to
-    /// time both key classes at the same loop count, and
-    /// `examples/valgrind_ct.rs` to check that a rejected iteration ran.
-    /// Requires the `ct-bench` or the `valgrind-ct` feature.
-    #[cfg(any(feature = "ct-bench", feature = "valgrind-ct"))]
-    #[doc(hidden)]
-    pub fn sign_iterations(
-        sk: &[u8],
-        m: &[u8],
-        ctx: &[u8],
-        rnd: &[u8; RND_BYTES],
-    ) -> Result<([u8; SIG_BYTES], u32), DsaError> {
-        if ctx.len() > MAX_CONTEXT_BYTES {
-            return Err(DsaError::Context);
-        }
-        let prefix = [0u8, ctx.len() as u8];
-        super::sign_entry_counted(sk, &[&prefix, ctx, m], None, rnd)
-    }
-
-    /// FIPS 204 `ML-DSA.Sign(sk, M, ctx)` (Algorithm 2), hedged, with `rnd`
-    /// drawn from the operating system's CSPRNG. Requires the `getrandom`
-    /// feature.
-    #[cfg(feature = "getrandom")]
-    pub fn sign_hedged(sk: &[u8], m: &[u8], ctx: &[u8]) -> Result<[u8; SIG_BYTES], DsaError> {
-        if ctx.len() > MAX_CONTEXT_BYTES {
-            return Err(DsaError::Context);
-        }
-        if sk.len() != SK_BYTES {
-            return Err(DsaError::Length);
-        }
-        let mut rnd = zeroize::Zeroizing::new([0u8; RND_BYTES]);
-        super::os_random(&mut *rnd)?;
-        sign(sk, m, ctx, &rnd)
-    }
-
-    /// FIPS 204 `ML-DSA.Sign_internal(sk, M', rnd)` (Algorithm 7).
-    ///
-    /// `m_prime` is the formatted message M'; no context string is added.
-    /// Fails with [`DsaError::Length`] if `sk` is not [`SK_BYTES`] long.
-    pub fn sign_internal(
-        sk: &[u8],
-        m_prime: &[u8],
-        rnd: &[u8; RND_BYTES],
-    ) -> Result<[u8; SIG_BYTES], DsaError> {
-        super::sign_entry(sk, &[m_prime], None, rnd)
-    }
-
-    /// FIPS 204 `ML-DSA.Sign_internal` (Algorithm 7) with the message
-    /// representative μ computed elsewhere, so line 6 is skipped.
-    /// Fails with [`DsaError::Length`] if `sk` is not [`SK_BYTES`] long.
-    pub fn sign_mu(
-        sk: &[u8],
-        mu: &[u8; MU_BYTES],
-        rnd: &[u8; RND_BYTES],
-    ) -> Result<[u8; SIG_BYTES], DsaError> {
-        super::sign_entry(sk, &[], Some(mu), rnd)
-    }
-
-    /// The message representative μ = H(H(pk, 64) ‖ M', 64) of the pure
-    /// interface, with M' = 0 ‖ |ctx| ‖ ctx ‖ M (Algorithm 2 line 10,
-    /// Algorithm 7 line 6). Feed the result to [`sign_mu`] or [`verify_mu`].
-    ///
-    /// Fails with [`DsaError::Context`] if `ctx` is longer than 255 bytes and
-    /// with [`DsaError::Length`] if `pk` is not [`PK_BYTES`] long. It hashes
-    /// only public inputs and does not run under [`crate::dit::with_dit`].
-    pub fn external_mu(pk: &[u8], m: &[u8], ctx: &[u8]) -> Result<[u8; MU_BYTES], DsaError> {
-        if ctx.len() > MAX_CONTEXT_BYTES {
-            return Err(DsaError::Context);
-        }
-        if pk.len() != PK_BYTES {
-            return Err(DsaError::Length);
-        }
-        let mut tr = [0u8; 64];
-        super::shake256(&[pk], &mut tr);
-        let prefix = [0u8, ctx.len() as u8];
-        let mut mu = [0u8; MU_BYTES];
-        super::message_representative(&tr, &[&prefix, ctx, m], &mut mu);
-        Ok(mu)
-    }
-
-    /// FIPS 204 `ML-DSA.Verify(pk, M, σ, ctx)` (Algorithm 3).
-    ///
-    /// The arguments come in the order `(pk, m, ctx, sig)`, the same as
-    /// [`sign`] takes `(sk, m, ctx, …)`. That differs from the order in
-    /// FIPS 204, where σ comes before ctx.
-    ///
-    /// Returns `false` for a wrong-length `pk` or `sig` (FIPS 204 section
-    /// 3.6.2) and for a context string longer than 255 bytes.
-    pub fn verify(pk: &[u8], m: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
-        if ctx.len() > MAX_CONTEXT_BYTES {
-            return false;
-        }
-        let prefix = [0u8, ctx.len() as u8];
-        super::verify_entry(pk, &[&prefix, ctx, m], None, sig)
-    }
-
-    /// FIPS 204 `ML-DSA.Verify_internal(pk, M', σ)` (Algorithm 8).
-    /// Returns `false` for a wrong-length `pk` or `sig`.
-    pub fn verify_internal(pk: &[u8], m_prime: &[u8], sig: &[u8]) -> bool {
-        super::verify_entry(pk, &[m_prime], None, sig)
-    }
-
-    /// FIPS 204 `ML-DSA.Verify_internal` (Algorithm 8) with the message
-    /// representative μ computed elsewhere, so lines 6 and 7 are skipped.
-    /// Returns `false` for a wrong-length `pk` or `sig`.
-    pub fn verify_mu(pk: &[u8], mu: &[u8; MU_BYTES], sig: &[u8]) -> bool {
-        super::verify_entry(pk, &[], Some(mu), sig)
-    }
+/// The FIPS 204 Table 1 parameters that differ between ML-DSA-65 and
+/// ML-DSA-87, apart from the dimensions (k, ℓ), which the code takes as
+/// const generics. Every use is a constant after monomorphisation, so each
+/// parameter set compiles to its own straight-line code.
+trait Params {
+    /// Private key range η.
+    const ETA: i32;
+    /// Number of ±1 coefficients in the challenge c.
+    const TAU: usize;
+    /// Collision strength λ of c̃.
+    const LAMBDA: usize;
+    /// Maximum number of ones in the hint h.
+    const OMEGA: usize;
+    /// bitlen(2η): the width of an encoded coefficient of s₁ and s₂.
+    const ETA_BITS: u32;
+    /// β = τ·η.
+    const BETA: i32 = Self::TAU as i32 * Self::ETA;
+    /// Length of the commitment hash c̃: λ/4 bytes.
+    const CTILDE_BYTES: usize = Self::LAMBDA / 4;
+    const ETA_POLY_BYTES: usize = 32 * Self::ETA_BITS as usize;
 }
 
-use ml_dsa_65::{PK_BYTES, SIG_BYTES, SK_BYTES};
+/// ML-DSA-65 (FIPS 204 Table 1), with (k, ℓ) = (6, 5).
+struct Dsa65;
+impl Params for Dsa65 {
+    const ETA: i32 = 4;
+    const TAU: usize = 49;
+    const LAMBDA: usize = 192;
+    const OMEGA: usize = 55;
+    const ETA_BITS: u32 = 4;
+}
 
-// ── Parameters (FIPS 204 Table 1, ML-DSA-65) ─────────────────────────────────
+/// ML-DSA-87 (FIPS 204 Table 1), with (k, ℓ) = (8, 7).
+struct Dsa87;
+impl Params for Dsa87 {
+    const ETA: i32 = 2;
+    const TAU: usize = 60;
+    const LAMBDA: usize = 256;
+    const OMEGA: usize = 75;
+    const ETA_BITS: u32 = 3;
+}
+
+macro_rules! parameter_set {
+    ($module:ident, $name:literal, $params:ident, $k:literal, $l:literal) => {
+        #[doc = concat!($name, " (FIPS 204).")]
+        pub mod $module {
+            use super::{DsaError, Params, MAX_CONTEXT_BYTES, MU_BYTES, RND_BYTES, SEED_BYTES};
+
+            type P = super::$params;
+            const K: usize = $k;
+            const L: usize = $l;
+
+            /// Size of a public key (FIPS 204 Table 2).
+            pub const PK_BYTES: usize = super::pk_len(K);
+            /// Size of a private key (FIPS 204 Table 2).
+            pub const SK_BYTES: usize = super::sk_len(K, L, P::ETA_BITS as usize);
+            /// Size of a signature (FIPS 204 Table 2).
+            pub const SIG_BYTES: usize =
+                super::sig_len(K, L, P::LAMBDA, super::Z_BITS as usize - 1, P::OMEGA);
+
+            // The offsets the encoders use add up to the Table 2 sizes.
+            const _: () = assert!(32 + K * super::T1_POLY_BYTES == PK_BYTES);
+            const _: () = assert!(super::sk_t0::<P, K, L>() + K * super::T0_POLY_BYTES == SK_BYTES);
+            const _: () = assert!(super::sig_h::<P, L>() + P::OMEGA + K == SIG_BYTES);
+
+            /// FIPS 204 `ML-DSA.KeyGen_internal(ξ)` (Algorithm 6): returns `(pk, sk)`.
+            ///
+            /// `xi` must be 32 bytes from a CSPRNG. The returned `sk` is secret:
+            /// wipe it when you are done with it.
+            ///
+            /// The arrays are returned by value, so the compiler may leave copies of
+            /// `sk` in the entry point's own frames, where the stack scrub does not
+            /// reach. Use [`keygen_internal_into`] to write `sk` straight into
+            /// storage you own, such as a [`zeroize::Zeroizing`] box.
+            pub fn keygen_internal(xi: &[u8; SEED_BYTES]) -> ([u8; PK_BYTES], [u8; SK_BYTES]) {
+                let mut pk = [0u8; PK_BYTES];
+                let mut sk = [0u8; SK_BYTES];
+                keygen_internal_into(xi, &mut pk, &mut sk);
+                (pk, sk)
+            }
+
+            /// FIPS 204 `ML-DSA.KeyGen_internal(ξ)` (Algorithm 6) into caller-owned
+            /// `pk` and `sk`.
+            ///
+            /// The key is encoded in place, so no copy of `sk` is left on the stack
+            /// above the scrubbed region. Both arrays are overwritten in full.
+            pub fn keygen_internal_into(
+                xi: &[u8; SEED_BYTES],
+                pk: &mut [u8; PK_BYTES],
+                sk: &mut [u8; SK_BYTES],
+            ) {
+                crate::dit::with_dit(|| {
+                    super::keygen::<P, K, L>(xi, pk, sk);
+                    super::scrub_stack();
+                    // pk, and the copies of ρ and tr inside sk, are public.
+                    super::declassify(&pk[..]);
+                    super::declassify(&sk[..32]);
+                    super::declassify(&sk[64..128]);
+                })
+            }
+
+            /// FIPS 204 `ML-DSA.KeyGen()` (Algorithm 1): draws ξ from the operating
+            /// system's CSPRNG and returns `(pk, sk)`. Requires the `getrandom`
+            /// feature.
+            ///
+            /// As with [`keygen_internal`], the arrays are returned by value. The
+            /// compiler may leave copies of `sk` in the entry point's own frames,
+            /// where the stack scrub does not reach. Use [`keygen_into`] to write
+            /// `sk` straight into storage you own, such as a
+            /// [`zeroize::Zeroizing`] box.
+            #[cfg(feature = "getrandom")]
+            pub fn keygen() -> Result<([u8; PK_BYTES], [u8; SK_BYTES]), DsaError> {
+                let mut pk = [0u8; PK_BYTES];
+                let mut sk = [0u8; SK_BYTES];
+                keygen_into(&mut pk, &mut sk)?;
+                Ok((pk, sk))
+            }
+
+            /// FIPS 204 `ML-DSA.KeyGen()` (Algorithm 1) into caller-owned `pk` and
+            /// `sk`, with ξ drawn from the operating system's CSPRNG. Requires the
+            /// `getrandom` feature.
+            ///
+            /// This calls [`keygen_internal_into`], so no copy of `sk` is left on
+            /// the stack above the scrubbed region. On success both arrays are
+            /// overwritten in full. If the CSPRNG fails, neither array is touched.
+            #[cfg(feature = "getrandom")]
+            pub fn keygen_into(
+                pk: &mut [u8; PK_BYTES],
+                sk: &mut [u8; SK_BYTES],
+            ) -> Result<(), DsaError> {
+                let mut xi = zeroize::Zeroizing::new([0u8; SEED_BYTES]);
+                super::os_random(&mut *xi)?;
+                keygen_internal_into(&xi, pk, sk);
+                Ok(())
+            }
+
+            /// FIPS 204 `ML-DSA.Sign(sk, M, ctx)` (Algorithm 2) with `rnd` supplied
+            /// by the caller.
+            ///
+            /// Pass `rnd` = 32 zero bytes for the deterministic variant, or 32 bytes
+            /// from a CSPRNG for the hedged variant. Fails with
+            /// [`DsaError::Context`] if `ctx` is longer than 255 bytes and with
+            /// [`DsaError::Length`] if `sk` is not [`SK_BYTES`] long.
+            pub fn sign(
+                sk: &[u8],
+                m: &[u8],
+                ctx: &[u8],
+                rnd: &[u8; RND_BYTES],
+            ) -> Result<[u8; SIG_BYTES], DsaError> {
+                if ctx.len() > MAX_CONTEXT_BYTES {
+                    return Err(DsaError::Context);
+                }
+                // Algorithm 2 line 10: M' = 0 ‖ |ctx| ‖ ctx ‖ M, absorbed in parts.
+                let prefix = [0u8, ctx.len() as u8];
+                let mut sig = [0u8; SIG_BYTES];
+                super::sign_entry::<P, K, L>(sk, &[&prefix, ctx, m], None, rnd, &mut sig)?;
+                Ok(sig)
+            }
+
+            /// Not part of the API, and not for production. [`sign`], also
+            /// returning how many rejection-loop iterations the call ran (1 when
+            /// the first candidate is accepted).
+            ///
+            /// The count is public by design (see the module documentation). This
+            /// exists for the timing harnesses. `examples/ct_dudect.rs` uses it to
+            /// time both key classes at the same loop count, and
+            /// `examples/valgrind_ct.rs` to check that a rejected iteration ran.
+            /// Requires the `ct-bench` or the `valgrind-ct` feature.
+            #[cfg(any(feature = "ct-bench", feature = "valgrind-ct"))]
+            #[doc(hidden)]
+            pub fn sign_iterations(
+                sk: &[u8],
+                m: &[u8],
+                ctx: &[u8],
+                rnd: &[u8; RND_BYTES],
+            ) -> Result<([u8; SIG_BYTES], u32), DsaError> {
+                if ctx.len() > MAX_CONTEXT_BYTES {
+                    return Err(DsaError::Context);
+                }
+                let prefix = [0u8, ctx.len() as u8];
+                let mut sig = [0u8; SIG_BYTES];
+                let n = super::sign_entry::<P, K, L>(sk, &[&prefix, ctx, m], None, rnd, &mut sig)?;
+                Ok((sig, n))
+            }
+
+            /// FIPS 204 `ML-DSA.Sign(sk, M, ctx)` (Algorithm 2), hedged, with `rnd`
+            /// drawn from the operating system's CSPRNG. Requires the `getrandom`
+            /// feature.
+            #[cfg(feature = "getrandom")]
+            pub fn sign_hedged(
+                sk: &[u8],
+                m: &[u8],
+                ctx: &[u8],
+            ) -> Result<[u8; SIG_BYTES], DsaError> {
+                if ctx.len() > MAX_CONTEXT_BYTES {
+                    return Err(DsaError::Context);
+                }
+                if sk.len() != SK_BYTES {
+                    return Err(DsaError::Length);
+                }
+                let mut rnd = zeroize::Zeroizing::new([0u8; RND_BYTES]);
+                super::os_random(&mut *rnd)?;
+                sign(sk, m, ctx, &rnd)
+            }
+
+            /// FIPS 204 `ML-DSA.Sign_internal(sk, M', rnd)` (Algorithm 7).
+            ///
+            /// `m_prime` is the formatted message M'; no context string is added.
+            /// Fails with [`DsaError::Length`] if `sk` is not [`SK_BYTES`] long.
+            pub fn sign_internal(
+                sk: &[u8],
+                m_prime: &[u8],
+                rnd: &[u8; RND_BYTES],
+            ) -> Result<[u8; SIG_BYTES], DsaError> {
+                let mut sig = [0u8; SIG_BYTES];
+                super::sign_entry::<P, K, L>(sk, &[m_prime], None, rnd, &mut sig)?;
+                Ok(sig)
+            }
+
+            /// FIPS 204 `ML-DSA.Sign_internal` (Algorithm 7) with the message
+            /// representative μ computed elsewhere, so line 6 is skipped.
+            /// Fails with [`DsaError::Length`] if `sk` is not [`SK_BYTES`] long.
+            pub fn sign_mu(
+                sk: &[u8],
+                mu: &[u8; MU_BYTES],
+                rnd: &[u8; RND_BYTES],
+            ) -> Result<[u8; SIG_BYTES], DsaError> {
+                let mut sig = [0u8; SIG_BYTES];
+                super::sign_entry::<P, K, L>(sk, &[], Some(mu), rnd, &mut sig)?;
+                Ok(sig)
+            }
+
+            /// The message representative μ = H(H(pk, 64) ‖ M', 64) of the pure
+            /// interface, with M' = 0 ‖ |ctx| ‖ ctx ‖ M (Algorithm 2 line 10,
+            /// Algorithm 7 line 6). Feed the result to [`sign_mu`] or [`verify_mu`].
+            ///
+            /// Fails with [`DsaError::Context`] if `ctx` is longer than 255 bytes and
+            /// with [`DsaError::Length`] if `pk` is not [`PK_BYTES`] long. It hashes
+            /// only public inputs and does not run under [`crate::dit::with_dit`].
+            pub fn external_mu(
+                pk: &[u8],
+                m: &[u8],
+                ctx: &[u8],
+            ) -> Result<[u8; MU_BYTES], DsaError> {
+                if ctx.len() > MAX_CONTEXT_BYTES {
+                    return Err(DsaError::Context);
+                }
+                if pk.len() != PK_BYTES {
+                    return Err(DsaError::Length);
+                }
+                let mut tr = [0u8; 64];
+                super::shake256(&[pk], &mut tr);
+                let prefix = [0u8, ctx.len() as u8];
+                let mut mu = [0u8; MU_BYTES];
+                super::message_representative(&tr, &[&prefix, ctx, m], &mut mu);
+                Ok(mu)
+            }
+
+            /// FIPS 204 `ML-DSA.Verify(pk, M, σ, ctx)` (Algorithm 3).
+            ///
+            /// The arguments come in the order `(pk, m, ctx, sig)`, the same as
+            /// [`sign`] takes `(sk, m, ctx, …)`. That differs from the order in
+            /// FIPS 204, where σ comes before ctx.
+            ///
+            /// Returns `false` for a wrong-length `pk` or `sig` (FIPS 204 section
+            /// 3.6.2) and for a context string longer than 255 bytes.
+            pub fn verify(pk: &[u8], m: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
+                if ctx.len() > MAX_CONTEXT_BYTES {
+                    return false;
+                }
+                let prefix = [0u8, ctx.len() as u8];
+                super::verify_entry::<P, K, L>(pk, &[&prefix, ctx, m], None, sig)
+            }
+
+            /// FIPS 204 `ML-DSA.Verify_internal(pk, M', σ)` (Algorithm 8).
+            /// Returns `false` for a wrong-length `pk` or `sig`.
+            pub fn verify_internal(pk: &[u8], m_prime: &[u8], sig: &[u8]) -> bool {
+                super::verify_entry::<P, K, L>(pk, &[m_prime], None, sig)
+            }
+
+            /// FIPS 204 `ML-DSA.Verify_internal` (Algorithm 8) with the message
+            /// representative μ computed elsewhere, so lines 6 and 7 are skipped.
+            /// Returns `false` for a wrong-length `pk` or `sig`.
+            pub fn verify_mu(pk: &[u8], mu: &[u8; MU_BYTES], sig: &[u8]) -> bool {
+                super::verify_entry::<P, K, L>(pk, &[], Some(mu), sig)
+            }
+        }
+    };
+}
+
+parameter_set!(ml_dsa_65, "ML-DSA-65", Dsa65, 6, 5);
+parameter_set!(ml_dsa_87, "ML-DSA-87", Dsa87, 8, 7);
+
+// ── Parameters shared by ML-DSA-65 and ML-DSA-87 (FIPS 204 Table 1) ─────────
+//
+// The two sets have the same γ₁ and γ₂, so `Decompose`, `UseHint` and the
+// encodings of z and w₁ are one piece of code. ML-DSA-44 has other values
+// for both and is not provided.
 
 const Q: i32 = 8_380_417;
 const N: usize = 256;
 /// Dropped bits of t.
 const D: u32 = 13;
-const K: usize = 6;
-const L: usize = 5;
-const ETA: i32 = 4;
-const TAU: usize = 49;
-/// Length of the commitment hash c̃: λ/4 bytes with λ = 192.
-const CTILDE_BYTES: usize = 192 / 4;
 const GAMMA1: i32 = 1 << 19;
 const GAMMA2: i32 = (Q - 1) / 32;
-/// β = τ·η.
-const BETA: i32 = TAU as i32 * ETA;
-const OMEGA: usize = 55;
 
-/// Bit widths of the encodings: t₁ (bitlen(q − 1) − d), s₁ and s₂
-/// (bitlen 2η), t₀ (d), z (1 + bitlen(γ₁ − 1)) and w₁
-/// (bitlen((q − 1)/(2γ₂) − 1)).
+/// Bit widths of the encodings: t₁ (bitlen(q − 1) − d), t₀ (d),
+/// z (1 + bitlen(γ₁ − 1)) and w₁ (bitlen((q − 1)/(2γ₂) − 1)). The width of
+/// s₁ and s₂ is [`Params::ETA_BITS`].
 const T1_BITS: u32 = 10;
-const ETA_BITS: u32 = 4;
 const T0_BITS: u32 = D;
 const Z_BITS: u32 = 20;
 const W1_BITS: u32 = 4;
 
 const T1_POLY_BYTES: usize = 32 * T1_BITS as usize;
-const ETA_POLY_BYTES: usize = 32 * ETA_BITS as usize;
 const T0_POLY_BYTES: usize = 32 * T0_BITS as usize;
 const Z_POLY_BYTES: usize = 32 * Z_BITS as usize;
 const W1_POLY_BYTES: usize = 32 * W1_BITS as usize;
+/// The longest c̃ (ML-DSA-87), which sizes the stack buffers that hold one.
+const CTILDE_MAX: usize = 64;
 
 // Offsets inside sk (Algorithm 24) and σ (Algorithm 26).
 const SK_S1: usize = 128;
-const SK_S2: usize = SK_S1 + L * ETA_POLY_BYTES;
-const SK_T0: usize = SK_S2 + K * ETA_POLY_BYTES;
-const SIG_Z: usize = CTILDE_BYTES;
-const SIG_H: usize = SIG_Z + L * Z_POLY_BYTES;
-
-const _: () = assert!(32 + K * T1_POLY_BYTES == PK_BYTES);
-const _: () = assert!(SK_T0 + K * T0_POLY_BYTES == SK_BYTES);
-const _: () = assert!(SIG_H + OMEGA + K == SIG_BYTES);
+const fn sk_s2<P: Params, const L: usize>() -> usize {
+    SK_S1 + L * P::ETA_POLY_BYTES
+}
+const fn sk_t0<P: Params, const K: usize, const L: usize>() -> usize {
+    sk_s2::<P, L>() + K * P::ETA_POLY_BYTES
+}
+/// σ = c̃ ‖ z ‖ h: z starts at [`Params::CTILDE_BYTES`], h here.
+const fn sig_h<P: Params, const L: usize>() -> usize {
+    P::CTILDE_BYTES + L * Z_POLY_BYTES
+}
 
 type Poly = [i32; N];
-type Matrix = [[Poly; L]; K];
 
 #[cfg(feature = "getrandom")]
 fn os_random(buf: &mut [u8]) -> Result<(), DsaError> {
@@ -451,10 +526,15 @@ fn os_random(buf: &mut [u8]) -> Result<(), DsaError> {
 ///
 /// The sizes were measured on Apple M5 by painting the stack and finding the
 /// deepest overwritten byte, counted from the stack pointer of the frame
-/// that calls this function. Key generation reached about 41 KiB in the
-/// release profile and 97 KiB in the debug profile. Signing reached about
-/// 71 KiB and 133 KiB. 192 KiB covers the debug figures with margin.
-/// `tests/stack_scrub.rs` checks the coverage in both profiles.
+/// that calls this function:
+///
+/// | | ML-DSA-65 release / debug | ML-DSA-87 release / debug |
+/// |---|---:|---:|
+/// | key generation | 38 KiB / 77 KiB | 50 KiB / 99 KiB |
+/// | signing | 69 KiB / 132 KiB | 91 KiB / 174 KiB |
+///
+/// 256 KiB covers the largest figure with margin. `tests/stack_scrub.rs`
+/// checks the coverage for both parameter sets in both profiles.
 /// The public matrix Â lives on the heap and is not scrubbed.
 ///
 /// This shares the limits of the ML-KEM scrub: it reaches only the stack of
@@ -472,7 +552,7 @@ fn scrub_stack() {
 }
 
 /// Bytes overwritten by [`scrub_stack`].
-const SCRUB_BYTES: usize = 192 * 1024;
+const SCRUB_BYTES: usize = 256 * 1024;
 
 /// Mark derived-but-public data as defined for the ctgrind-style check.
 /// A no-op unless the `valgrind-ct` feature is enabled.
@@ -684,9 +764,9 @@ fn pointwise(out: &mut Poly, a: &Poly, b: &Poly) {
 
 /// Row i of Â ∘ v̂ followed by NTT⁻¹, reduced to [0, q). With Â from
 /// [`expand_a`] (coefficients in [0, q)) and v̂ from [`ntt`] (below 9q), each
-/// product is below q, the five-term sum below 5q, and [`reduce32`] brings it
-/// below q for [`invntt_tomont`].
-fn matrix_row_times(out: &mut Poly, row: &[Poly; L], v_hat: &[Poly; L]) {
+/// product is below q, the ℓ-term sum below ℓ·q (7q for ML-DSA-87), and
+/// [`reduce32`] brings it below q for [`invntt_tomont`].
+fn matrix_row_times<const L: usize>(out: &mut Poly, row: &[Poly; L], v_hat: &[Poly; L]) {
     *out = [0; N];
     for j in 0..L {
         pointwise_acc(out, &row[j], &v_hat[j]);
@@ -800,8 +880,8 @@ fn bit_unpack(v: &[u8], b: i32, bits: u32, w: &mut Poly) {
 }
 
 /// FIPS 204 Algorithm 20. The hint is public once the signature is accepted.
-fn hint_bit_pack(h: &[Poly; K], y: &mut [u8]) {
-    debug_assert_eq!(y.len(), OMEGA + K);
+fn hint_bit_pack<P: Params, const K: usize>(h: &[Poly; K], y: &mut [u8]) {
+    debug_assert_eq!(y.len(), P::OMEGA + K);
     y.fill(0);
     let mut index = 0;
     for i in 0..K {
@@ -811,7 +891,7 @@ fn hint_bit_pack(h: &[Poly; K], y: &mut [u8]) {
                 index += 1;
             }
         }
-        y[OMEGA + i] = index as u8;
+        y[P::OMEGA + i] = index as u8;
     }
 }
 
@@ -819,13 +899,13 @@ fn hint_bit_pack(h: &[Poly; K], y: &mut [u8]) {
 /// a count that decreases or exceeds ω (line 4), indices that do not
 /// strictly increase within a polynomial (line 9), and nonzero padding
 /// (line 17). `None` is ⊥.
-fn hint_bit_unpack(y: &[u8]) -> Option<[Poly; K]> {
-    debug_assert_eq!(y.len(), OMEGA + K);
+fn hint_bit_unpack<P: Params, const K: usize>(y: &[u8]) -> Option<[Poly; K]> {
+    debug_assert_eq!(y.len(), P::OMEGA + K);
     let mut h = [[0i32; N]; K];
     let mut index = 0usize;
     for i in 0..K {
-        let end = y[OMEGA + i] as usize;
-        if end < index || end > OMEGA {
+        let end = y[P::OMEGA + i] as usize;
+        if end < index || end > P::OMEGA {
             return None;
         }
         let first = index;
@@ -837,7 +917,7 @@ fn hint_bit_unpack(y: &[u8]) -> Option<[Poly; K]> {
             index += 1;
         }
     }
-    if y[index..OMEGA].iter().any(|&b| b != 0) {
+    if y[index..P::OMEGA].iter().any(|&b| b != 0) {
         return None;
     }
     Some(h)
@@ -923,41 +1003,72 @@ fn rej_ntt_poly_pair(
     rej_ntt_poly(rho, e1.0, e1.1, a1);
 }
 
-/// FIPS 204 Algorithm 32 (ExpandA). Â is public and large (30 KiB), so it
-/// lives on the heap. Entries are sampled two at a time in row-major order.
-fn expand_a(rho: &[u8; 32]) -> Box<Matrix> {
-    const _: () = assert!((K * L).is_multiple_of(2));
-    let mut a: Box<Matrix> = Box::new([[[0; N]; L]; K]);
+/// FIPS 204 Algorithm 32 (ExpandA). Â is public and large (30 KiB for
+/// ML-DSA-65, 56 KiB for ML-DSA-87), so it is allocated on the heap, as a
+/// boxed slice of k rows so that it never passes through the stack. Entries
+/// are sampled two at a time in row-major order; an odd last entry would be
+/// sampled alone.
+fn expand_a<const K: usize, const L: usize>(rho: &[u8; 32]) -> Box<[[Poly; L]]> {
+    let mut a: Box<[[Poly; L]]> = std::vec![[[0; N]; L]; K].into_boxed_slice();
     let (mut p0, mut p1) = ([0; N], [0; N]);
-    for idx in (0..K * L).step_by(2) {
+    let mut idx = 0;
+    while idx + 1 < K * L {
         let (e0, e1) = ((idx / L, idx % L), ((idx + 1) / L, (idx + 1) % L));
         rej_ntt_poly_pair(rho, e0, e1, &mut p0, &mut p1);
         a[e0.0][e0.1] = p0;
         a[e1.0][e1.1] = p1;
+        idx += 2;
+    }
+    if idx < K * L {
+        rej_ntt_poly(rho, idx / L, idx % L, &mut a[idx / L][idx % L]);
     }
     a
 }
 
-/// One SHAKE256 block of RejBoundedPoly (Algorithm 31) candidates with
-/// η = 4: CoeffFromHalfByte (Algorithm 15) accepts b < 9 as 4 − b.
+/// Whether CoeffFromHalfByte (FIPS 204 Algorithm 15) accepts the nibble b:
+/// b < 15 for η = 2, b < 9 for η = 4.
+#[inline(always)]
+fn half_byte_accepted<P: Params>(b: i32) -> bool {
+    if P::ETA == 2 {
+        b < 15
+    } else {
+        b < 9
+    }
+}
+
+/// CoeffFromHalfByte (FIPS 204 Algorithm 15) for an accepted nibble b:
+/// 2 − (b mod 5) for η = 2 and 4 − b for η = 4. Branch-free and
+/// division-free on b (the choice of η is a compile-time constant): b mod 5
+/// is b − 5·⌊205·b / 2¹⁰⌋, exact for b < 15 (the pq-crystals formula;
+/// `tests::rejection_samplers_match_their_algorithms` checks every b).
+#[inline(always)]
+fn coeff_from_half_byte<P: Params>(b: i32) -> i32 {
+    if P::ETA == 2 {
+        2 - (b - ((205 * b) >> 10) * 5)
+    } else {
+        4 - b
+    }
+}
+
+/// One SHAKE256 block of RejBoundedPoly (Algorithm 31) candidates.
 ///
-/// The bytes are secret. The value 4 − b is computed without a branch; only
+/// The bytes are secret. The coefficient is computed without a branch; only
 /// the accept decision is branched on, through [`public_bool`]. A rejected
 /// nibble is independent of the accepted ones, so the decision reveals
 /// nothing about the coefficients.
 #[inline(always)]
-fn rej_eta_candidates(buf: &[u8], a: &mut Poly, mut j: usize) -> usize {
+fn rej_eta_candidates<P: Params>(buf: &[u8], a: &mut Poly, mut j: usize) -> usize {
     for &z in buf {
         if j >= N {
             break;
         }
         let (z0, z1) = ((z & 15) as i32, (z >> 4) as i32);
-        if public_bool(z0 < 9) {
-            a[j] = ETA - z0;
+        if public_bool(half_byte_accepted::<P>(z0)) {
+            a[j] = coeff_from_half_byte::<P>(z0);
             j += 1;
         }
-        if public_bool(z1 < 9) && j < N {
-            a[j] = ETA - z1;
+        if public_bool(half_byte_accepted::<P>(z1)) && j < N {
+            a[j] = coeff_from_half_byte::<P>(z1);
             j += 1;
         }
     }
@@ -965,35 +1076,39 @@ fn rej_eta_candidates(buf: &[u8], a: &mut Poly, mut j: usize) -> usize {
 }
 
 /// FIPS 204 Algorithm 31 (RejBoundedPoly) on ρ′ ‖ IntegerToBytes(r, 2).
-fn rej_bounded_poly(rho_prime: &[u8; 64], r: u16, a: &mut Poly) {
+fn rej_bounded_poly<P: Params>(rho_prime: &[u8; 64], r: u16, a: &mut Poly) {
     let mut xof = ShakeStream::new(136, &[rho_prime.as_slice(), &r.to_le_bytes()], 0x1f);
     let mut block = [0u8; 136];
     let mut j = 0;
     while j < N {
         xof.squeeze_block(&mut block);
-        j = rej_eta_candidates(&block, a, j);
+        j = rej_eta_candidates::<P>(&block, a, j);
     }
     block.zeroize();
 }
 
 /// FIPS 204 Algorithm 33 (ExpandS).
-fn expand_s(rho_prime: &[u8; 64], s1: &mut [Poly; L], s2: &mut [Poly; K]) {
+fn expand_s<P: Params, const K: usize, const L: usize>(
+    rho_prime: &[u8; 64],
+    s1: &mut [Poly; L],
+    s2: &mut [Poly; K],
+) {
     for r in 0..L {
-        rej_bounded_poly(rho_prime, r as u16, &mut s1[r]);
+        rej_bounded_poly::<P>(rho_prime, r as u16, &mut s1[r]);
     }
     for r in 0..K {
-        rej_bounded_poly(rho_prime, (r + L) as u16, &mut s2[r]);
+        rej_bounded_poly::<P>(rho_prime, (r + L) as u16, &mut s2[r]);
     }
 }
 
 /// FIPS 204 Algorithm 34 (ExpandMask): y[r] = BitUnpack(H(ρ″ ‖ κ + r, 640),
 /// γ₁ − 1, γ₁). A fixed-length squeeze and an unpack: no rejection.
-fn expand_mask(rho2: &[u8; 64], kappa: u16, y: &mut [Poly; L]) {
+fn expand_mask<const L: usize>(rho2: &[u8; 64], kappa: u16, y: &mut [Poly; L]) {
     let mut v = [0u8; Z_POLY_BYTES];
     for r in 0..L {
         // Line 3: IntegerToBytes(κ + r, 2) (Algorithm 11) encodes
         // κ + r mod 2¹⁶, so the counter wraps exactly as the standard says.
-        // Reaching 2¹⁶ takes 13 107 rejections in a row.
+        // Reaching 2¹⁶ takes more than 9 000 rejections in a row.
         let nonce = kappa.wrapping_add(r as u16);
         shake256(&[rho2.as_slice(), &nonce.to_le_bytes()], &mut v);
         bit_unpack(&v, GAMMA1, Z_BITS, &mut y[r]);
@@ -1001,21 +1116,24 @@ fn expand_mask(rho2: &[u8; 64], kappa: u16, y: &mut [Poly; L]) {
     v.zeroize();
 }
 
-/// FIPS 204 Algorithm 29 (SampleInBall) with τ = 49.
+/// FIPS 204 Algorithm 29 (SampleInBall) with τ = 49 (ML-DSA-65) or τ = 60
+/// (ML-DSA-87) and c̃ of λ/4 bytes. Both τ fit the 64 sign bits of line 4.
 ///
 /// In signing, c̃ is secret until its iteration is accepted. The byte j at
 /// line 7 is secret, so the swap of lines 11 and 12 is a masked pass over
 /// c[0..=i] through [`subtle`] instead of two indexed accesses. The
 /// rejection of line 8 (j > i) is a public decision, as in
 /// [`rej_eta_candidates`]: rejected bytes are independent of the accepted j.
-fn sample_in_ball(ctilde: &[u8; CTILDE_BYTES]) -> Poly {
-    let mut xof = ShakeStream::new(136, &[ctilde.as_slice()], 0x1f);
+fn sample_in_ball<P: Params>(ctilde: &[u8]) -> Poly {
+    const { assert!(P::TAU <= 64) };
+    debug_assert_eq!(ctilde.len(), P::CTILDE_BYTES);
+    let mut xof = ShakeStream::new(136, &[ctilde], 0x1f);
     let mut block = [0u8; 136];
     xof.squeeze_block(&mut block);
     let mut signs = u64::from_le_bytes(block[..8].try_into().unwrap());
     let mut pos = 8;
     let mut c = [0i32; N];
-    for i in N - TAU..N {
+    for i in N - P::TAU..N {
         let j = loop {
             if pos == block.len() {
                 xof.squeeze_block(&mut block);
@@ -1028,7 +1146,7 @@ fn sample_in_ball(ctilde: &[u8; CTILDE_BYTES]) -> Poly {
             }
         };
         // c_i ← c_j, then c_j ← (−1)^h[i + τ − 256].
-        let sign = 1 - 2 * ((signs >> (i + TAU - N)) & 1) as i32;
+        let sign = 1 - 2 * ((signs >> (i + P::TAU - N)) & 1) as i32;
         let mut cj = 0i32;
         for t in 0..=i {
             cj.conditional_assign(&c[t], (t as u32).ct_eq(&j));
@@ -1047,7 +1165,7 @@ fn sample_in_ball(ctilde: &[u8; CTILDE_BYTES]) -> Poly {
 
 /// The decoded private key (FIPS 204 Algorithm 25). Wipes K, s₁, s₂ and t₀
 /// on drop.
-struct SecretKey {
+struct SecretKey<const K: usize, const L: usize> {
     rho: [u8; 32],
     key: [u8; 32],
     tr: [u8; 64],
@@ -1056,7 +1174,7 @@ struct SecretKey {
     t0: [Poly; K],
 }
 
-impl Drop for SecretKey {
+impl<const K: usize, const L: usize> Drop for SecretKey<K, L> {
     fn drop(&mut self) {
         self.key.zeroize();
         self.s1.zeroize();
@@ -1069,8 +1187,8 @@ impl Drop for SecretKey {
 /// malformed key can give s₁ and s₂ coefficients outside [−η, η], as the
 /// standard notes. Signing still terminates. It produces a signature that
 /// the matching public key, if any, does not verify.
-fn sk_decode(sk: &[u8]) -> SecretKey {
-    debug_assert_eq!(sk.len(), SK_BYTES);
+fn sk_decode<P: Params, const K: usize, const L: usize>(sk: &[u8]) -> SecretKey<K, L> {
+    debug_assert_eq!(sk.len(), sk_len(K, L, P::ETA_BITS as usize));
     let mut key = SecretKey {
         rho: [0; 32],
         key: [0; 32],
@@ -1082,16 +1200,17 @@ fn sk_decode(sk: &[u8]) -> SecretKey {
     key.rho.copy_from_slice(&sk[..32]);
     key.key.copy_from_slice(&sk[32..64]);
     key.tr.copy_from_slice(&sk[64..128]);
+    let eta_bytes = P::ETA_POLY_BYTES;
     for i in 0..L {
-        let at = SK_S1 + i * ETA_POLY_BYTES;
-        bit_unpack(&sk[at..at + ETA_POLY_BYTES], ETA, ETA_BITS, &mut key.s1[i]);
+        let at = SK_S1 + i * eta_bytes;
+        bit_unpack(&sk[at..at + eta_bytes], P::ETA, P::ETA_BITS, &mut key.s1[i]);
     }
     for i in 0..K {
-        let at = SK_S2 + i * ETA_POLY_BYTES;
-        bit_unpack(&sk[at..at + ETA_POLY_BYTES], ETA, ETA_BITS, &mut key.s2[i]);
+        let at = sk_s2::<P, L>() + i * eta_bytes;
+        bit_unpack(&sk[at..at + eta_bytes], P::ETA, P::ETA_BITS, &mut key.s2[i]);
     }
     for i in 0..K {
-        let at = SK_T0 + i * T0_POLY_BYTES;
+        let at = sk_t0::<P, K, L>() + i * T0_POLY_BYTES;
         bit_unpack(
             &sk[at..at + T0_POLY_BYTES],
             1 << (D - 1),
@@ -1106,12 +1225,15 @@ fn sk_decode(sk: &[u8]) -> SecretKey {
 }
 
 /// FIPS 204 Algorithm 6 (ML-DSA.KeyGen_internal), with pkEncode
-/// (Algorithm 22) and skEncode (Algorithm 24) into caller-owned arrays.
+/// (Algorithm 22) and skEncode (Algorithm 24) into caller-owned buffers of
+/// exactly the encoded sizes.
 ///
 /// Kept out of line so that its frame lies below the frame that calls
 /// [`scrub_stack`] (see [`sign`]).
 #[inline(never)]
-fn keygen(xi: &[u8; 32], pk: &mut [u8; PK_BYTES], sk: &mut [u8; SK_BYTES]) {
+fn keygen<P: Params, const K: usize, const L: usize>(xi: &[u8; 32], pk: &mut [u8], sk: &mut [u8]) {
+    debug_assert_eq!(pk.len(), pk_len(K));
+    debug_assert_eq!(sk.len(), sk_len(K, L, P::ETA_BITS as usize));
     // Line 1: (ρ, ρ′, K) ← H(ξ ‖ k ‖ ℓ, 128).
     let mut seeds = [0u8; 128];
     shake256(&[xi.as_slice(), &[K as u8, L as u8]], &mut seeds);
@@ -1127,10 +1249,10 @@ fn keygen(xi: &[u8; 32], pk: &mut [u8; PK_BYTES], sk: &mut [u8; SK_BYTES]) {
     declassify(&rho);
 
     // Lines 3 to 5: t = NTT⁻¹(Â ∘ NTT(s₁)) + s₂.
-    let a_hat = expand_a(&rho);
+    let a_hat = expand_a::<K, L>(&rho);
     let mut s1 = [[0; N]; L];
     let mut s2 = [[0; N]; K];
-    expand_s(&rho_prime, &mut s1, &mut s2);
+    expand_s::<P, K, L>(&rho_prime, &mut s1, &mut s2);
     rho_prime.zeroize();
     let mut s1_hat = s1;
     for p in s1_hat.iter_mut() {
@@ -1163,22 +1285,23 @@ fn keygen(xi: &[u8; 32], pk: &mut [u8; PK_BYTES], sk: &mut [u8; SK_BYTES]) {
         pack(&t1[i], T1_BITS, &mut pk[at..at + T1_POLY_BYTES]);
     }
     let mut tr = [0u8; 64];
-    shake256(&[pk.as_slice()], &mut tr);
+    shake256(&[&*pk], &mut tr);
 
     // Line 10: sk ← skEncode(ρ, K, tr, s₁, s₂, t₀).
     sk[..32].copy_from_slice(&rho);
     sk[32..64].copy_from_slice(&key);
     sk[64..128].copy_from_slice(&tr);
+    let eta_bytes = P::ETA_POLY_BYTES;
     for i in 0..L {
-        let at = SK_S1 + i * ETA_POLY_BYTES;
-        bit_pack(&s1[i], ETA, ETA_BITS, &mut sk[at..at + ETA_POLY_BYTES]);
+        let at = SK_S1 + i * eta_bytes;
+        bit_pack(&s1[i], P::ETA, P::ETA_BITS, &mut sk[at..at + eta_bytes]);
     }
     for i in 0..K {
-        let at = SK_S2 + i * ETA_POLY_BYTES;
-        bit_pack(&s2[i], ETA, ETA_BITS, &mut sk[at..at + ETA_POLY_BYTES]);
+        let at = sk_s2::<P, L>() + i * eta_bytes;
+        bit_pack(&s2[i], P::ETA, P::ETA_BITS, &mut sk[at..at + eta_bytes]);
     }
     for i in 0..K {
-        let at = SK_T0 + i * T0_POLY_BYTES;
+        let at = sk_t0::<P, K, L>() + i * T0_POLY_BYTES;
         bit_pack(
             &t0[i],
             1 << (D - 1),
@@ -1204,33 +1327,25 @@ fn message_representative(tr: &[u8; 64], m_prime: &[&[u8]], mu: &mut [u8; 64]) {
     shake256(&parts[..1 + m_prime.len()], mu);
 }
 
-/// Length check, DIT, the signing core and the stack scrub. `mu` replaces
-/// the hash of `m_prime` when given.
-fn sign_entry(
+/// Length check, DIT, the signing core and the stack scrub, writing the
+/// signature into `sig`, which the caller has sized for the parameter set.
+/// `mu` replaces the hash of `m_prime` when given. Returns the public
+/// rejection-loop count.
+fn sign_entry<P: Params, const K: usize, const L: usize>(
     sk: &[u8],
     m_prime: &[&[u8]],
     mu: Option<&[u8; 64]>,
     rnd: &[u8; 32],
-) -> Result<[u8; SIG_BYTES], DsaError> {
-    sign_entry_counted(sk, m_prime, mu, rnd).map(|(sig, _)| sig)
-}
-
-/// [`sign_entry`], also returning the public rejection-loop count.
-fn sign_entry_counted(
-    sk: &[u8],
-    m_prime: &[&[u8]],
-    mu: Option<&[u8; 64]>,
-    rnd: &[u8; 32],
-) -> Result<([u8; SIG_BYTES], u32), DsaError> {
-    if sk.len() != SK_BYTES {
+    sig: &mut [u8],
+) -> Result<u32, DsaError> {
+    if sk.len() != sk_len(K, L, P::ETA_BITS as usize) {
         return Err(DsaError::Length);
     }
     Ok(crate::dit::with_dit(|| {
-        let mut sig = [0u8; SIG_BYTES];
-        let iterations = sign(sk, m_prime, mu, rnd, &mut sig);
+        let iterations = sign::<P, K, L>(sk, m_prime, mu, rnd, sig);
         scrub_stack();
-        declassify(&sig);
-        (sig, iterations)
+        declassify(sig);
+        iterations
     }))
 }
 
@@ -1242,16 +1357,17 @@ fn sign_entry_counted(
 /// into that frame, above the scrubbed region, and a stale copy of the
 /// decoded key (K included) would survive the scrub.
 #[inline(never)]
-fn sign(
+fn sign<P: Params, const K: usize, const L: usize>(
     sk: &[u8],
     m_prime: &[&[u8]],
     mu: Option<&[u8; 64]>,
     rnd: &[u8; 32],
-    sig: &mut [u8; SIG_BYTES],
+    sig: &mut [u8],
 ) -> u32 {
+    debug_assert_eq!(sig.len(), sig_h::<P, L>() + P::OMEGA + K);
     // Lines 1 to 4: decode, and move s₁, s₂ and t₀ to the NTT domain in
     // place.
-    let mut key = sk_decode(sk);
+    let mut key = sk_decode::<P, K, L>(sk);
     for p in key
         .s1
         .iter_mut()
@@ -1261,7 +1377,7 @@ fn sign(
         ntt(p);
     }
     // Line 5.
-    let a_hat = expand_a(&key.rho);
+    let a_hat = expand_a::<K, L>(&key.rho);
     // Line 6 (skipped for an external μ), computed in place.
     let external_mu = mu;
     let mut mu = [0u8; 64];
@@ -1279,8 +1395,9 @@ fn sign(
     let mut y_hat;
     let mut w = [[0; N]; K];
     let mut w1 = [0; N];
-    let mut w1_enc = [0u8; K * W1_POLY_BYTES];
-    let mut ctilde = [0u8; CTILDE_BYTES];
+    let mut w1_enc = [[0u8; W1_POLY_BYTES]; K];
+    let mut ctilde_buf = [0u8; CTILDE_MAX];
+    let ctilde = &mut ctilde_buf[..P::CTILDE_BYTES];
     let mut c_hat;
     let mut cs = [0; N];
     let mut ct0 = [0; N];
@@ -1304,15 +1421,11 @@ fn sign(
             for j in 0..N {
                 w1[j] = decompose(w[i][j]).0;
             }
-            pack(
-                &w1,
-                W1_BITS,
-                &mut w1_enc[i * W1_POLY_BYTES..(i + 1) * W1_POLY_BYTES],
-            );
+            pack(&w1, W1_BITS, &mut w1_enc[i]);
         }
-        shake256(&[mu.as_slice(), &w1_enc], &mut ctilde);
+        shake256(&[mu.as_slice(), w1_enc.as_flattened()], ctilde);
         // Lines 16 and 17.
-        c_hat = sample_in_ball(&ctilde);
+        c_hat = sample_in_ball::<P>(ctilde);
         ntt(&mut c_hat);
 
         // Lines 18 to 28, every check over every coefficient, folded into
@@ -1324,7 +1437,7 @@ fn sign(
             invntt_tomont(&mut cs);
             for j in 0..N {
                 z[l][j] = center(y[l][j] + cs[j]);
-                reject |= exceeds(z[l][j], GAMMA1 - BETA);
+                reject |= exceeds(z[l][j], GAMMA1 - P::BETA);
             }
         }
         let mut ones = 0i32;
@@ -1339,7 +1452,7 @@ fn sign(
                 let r = freeze(w[i][j] - cs[j]);
                 let (r_high, r0) = decompose(r);
                 // Line 23: ‖r₀‖∞ ≥ γ₂ − β.
-                reject |= exceeds(r0, GAMMA2 - BETA);
+                reject |= exceeds(r0, GAMMA2 - P::BETA);
                 // Line 28: ‖⟨⟨c·t₀⟩⟩‖∞ ≥ γ₂.
                 let ct0_j = center(ct0[j]);
                 reject |= exceeds(ct0_j, GAMMA2);
@@ -1352,7 +1465,7 @@ fn sign(
             }
         }
         // Line 28: more than ω ones in h.
-        reject |= ((OMEGA as i32 - ones) >> 31) as u32 & 1;
+        reject |= ((P::OMEGA as i32 - ones) >> 31) as u32 & 1;
         if !public_bool(reject != 0) {
             break;
         }
@@ -1362,15 +1475,15 @@ fn sign(
 
     // Line 33: σ ← sigEncode(c̃, z mod± q, h) (Algorithm 26). The accepted
     // candidate is the signature, so it is public from here on.
-    declassify(&ctilde);
+    declassify(&*ctilde);
     declassify(&z);
     declassify(&h);
-    sig[..CTILDE_BYTES].copy_from_slice(&ctilde);
+    sig[..P::CTILDE_BYTES].copy_from_slice(ctilde);
     for l in 0..L {
-        let at = SIG_Z + l * Z_POLY_BYTES;
+        let at = P::CTILDE_BYTES + l * Z_POLY_BYTES;
         bit_pack(&z[l], GAMMA1, Z_BITS, &mut sig[at..at + Z_POLY_BYTES]);
     }
-    hint_bit_pack(&h, &mut sig[SIG_H..]);
+    hint_bit_pack::<P, K>(&h, &mut sig[sig_h::<P, L>()..]);
 
     mu.zeroize();
     rho2.zeroize();
@@ -1379,7 +1492,7 @@ fn sign(
     w.zeroize();
     w1.zeroize();
     w1_enc.zeroize();
-    ctilde.zeroize();
+    ctilde_buf.zeroize();
     c_hat.zeroize();
     cs.zeroize();
     ct0.zeroize();
@@ -1392,12 +1505,17 @@ fn sign(
 // ── Verification (FIPS 204 Algorithm 8) ─────────────────────────────────────
 
 /// Length checks and DIT around [`verify`].
-fn verify_entry(pk: &[u8], m_prime: &[&[u8]], mu: Option<&[u8; 64]>, sig: &[u8]) -> bool {
+fn verify_entry<P: Params, const K: usize, const L: usize>(
+    pk: &[u8],
+    m_prime: &[&[u8]],
+    mu: Option<&[u8; 64]>,
+    sig: &[u8],
+) -> bool {
     // FIPS 204 section 3.6.2.
-    if pk.len() != PK_BYTES || sig.len() != SIG_BYTES {
+    if pk.len() != pk_len(K) || sig.len() != sig_h::<P, L>() + P::OMEGA + K {
         return false;
     }
-    crate::dit::with_dit(|| verify(pk, m_prime, mu, sig))
+    crate::dit::with_dit(|| verify::<P, K, L>(pk, m_prime, mu, sig))
 }
 
 /// FIPS 204 Algorithm 8 (ML-DSA.Verify_internal) on correctly sized inputs.
@@ -1408,21 +1526,26 @@ fn verify_entry(pk: &[u8], m_prime: &[&[u8]], mu: Option<&[u8; 64]>, sig: &[u8])
 /// are wiped before returning. μ is computed in place, not returned by
 /// value. No stack scrub follows, so copies in callee frames, such as the
 /// Keccak permutation's locals, or in compiler spill slots can remain.
-fn verify(pk: &[u8], m_prime: &[&[u8]], mu: Option<&[u8; 64]>, sig: &[u8]) -> bool {
+fn verify<P: Params, const K: usize, const L: usize>(
+    pk: &[u8],
+    m_prime: &[&[u8]],
+    mu: Option<&[u8; 64]>,
+    sig: &[u8],
+) -> bool {
     // Line 2 and 3: sigDecode (Algorithm 27); ⊥ for a malformed hint. The
     // z check of line 13 is done here, before the expensive part.
     let mut z = [[0; N]; L];
     for l in 0..L {
-        let at = SIG_Z + l * Z_POLY_BYTES;
+        let at = P::CTILDE_BYTES + l * Z_POLY_BYTES;
         bit_unpack(&sig[at..at + Z_POLY_BYTES], GAMMA1, Z_BITS, &mut z[l]);
-        if z[l].iter().any(|&c| exceeds(c, GAMMA1 - BETA) != 0) {
+        if z[l].iter().any(|&c| exceeds(c, GAMMA1 - P::BETA) != 0) {
             return false;
         }
     }
-    let Some(h) = hint_bit_unpack(&sig[SIG_H..]) else {
+    let Some(h) = hint_bit_unpack::<P, K>(&sig[sig_h::<P, L>()..]) else {
         return false;
     };
-    let ctilde: &[u8; CTILDE_BYTES] = sig[..CTILDE_BYTES].try_into().unwrap();
+    let ctilde = &sig[..P::CTILDE_BYTES];
 
     // Line 1: pkDecode (Algorithm 23).
     let rho: &[u8; 32] = pk[..32].try_into().unwrap();
@@ -1439,7 +1562,7 @@ fn verify(pk: &[u8], m_prime: &[&[u8]], mu: Option<&[u8; 64]>, sig: &[u8]) -> bo
     }
 
     // Lines 5 to 8.
-    let a_hat = expand_a(rho);
+    let a_hat = expand_a::<K, L>(rho);
     // μ is computed in place, so no by-value copy of it is made.
     let external_mu = mu;
     let mut mu = [0u8; 64];
@@ -1452,7 +1575,7 @@ fn verify(pk: &[u8], m_prime: &[&[u8]], mu: Option<&[u8; 64]>, sig: &[u8]) -> bo
             tr.zeroize();
         }
     }
-    let mut c_hat = sample_in_ball(ctilde);
+    let mut c_hat = sample_in_ball::<P>(ctilde);
     ntt(&mut c_hat);
 
     // Line 9: w′ = NTT⁻¹(Â ∘ NTT(z) − NTT(c) ∘ NTT(t₁·2^d)). Line 10:
@@ -1460,7 +1583,7 @@ fn verify(pk: &[u8], m_prime: &[&[u8]], mu: Option<&[u8; 64]>, sig: &[u8]) -> bo
     for p in z.iter_mut() {
         ntt(p);
     }
-    let mut w1_enc = [0u8; K * W1_POLY_BYTES];
+    let mut w1_enc = [[0u8; W1_POLY_BYTES]; K];
     let mut ct1 = [0; N];
     let mut w = [0; N];
     for i in 0..K {
@@ -1469,6 +1592,8 @@ fn verify(pk: &[u8], m_prime: &[&[u8]], mu: Option<&[u8; 64]>, sig: &[u8]) -> bo
             pointwise_acc(&mut w, &a_hat[i][j], &z[j]);
         }
         pointwise(&mut ct1, &c_hat, &t1_hat[i]);
+        // The ℓ-term sum is below ℓ·q and the product below q in absolute
+        // value, far inside the range of `reduce32`.
         for j in 0..N {
             w[j] = reduce32(w[j] - ct1[j]);
         }
@@ -1476,17 +1601,14 @@ fn verify(pk: &[u8], m_prime: &[&[u8]], mu: Option<&[u8; 64]>, sig: &[u8]) -> bo
         for j in 0..N {
             w[j] = use_hint(h[i][j] != 0, caddq(w[j]));
         }
-        pack(
-            &w,
-            W1_BITS,
-            &mut w1_enc[i * W1_POLY_BYTES..(i + 1) * W1_POLY_BYTES],
-        );
+        pack(&w, W1_BITS, &mut w1_enc[i]);
     }
 
     // Lines 12 and 13 (the z bound was checked above).
-    let mut ctilde2 = [0u8; CTILDE_BYTES];
-    shake256(&[mu.as_slice(), &w1_enc], &mut ctilde2);
-    let ok = ctilde2 == *ctilde;
+    let mut ctilde2 = [0u8; CTILDE_MAX];
+    let ctilde2_used = &mut ctilde2[..P::CTILDE_BYTES];
+    shake256(&[mu.as_slice(), w1_enc.as_flattened()], ctilde2_used);
+    let ok = *ctilde2_used == *ctilde;
     mu.zeroize();
     w.zeroize();
     w1_enc.zeroize();
@@ -1649,7 +1771,8 @@ mod tests {
             // Full-range, signed and small operands, as signing uses.
             let a: Poly = core::array::from_fn(|_| g.below(Q as u32) - Q / 2);
             let b: Poly = match round % 3 {
-                0 => core::array::from_fn(|_| g.below(9) - 4),
+                0 if round % 2 == 0 => core::array::from_fn(|_| g.below(9) - 4),
+                0 => core::array::from_fn(|_| g.below(5) - 2),
                 1 => core::array::from_fn(|_| g.below(2 * GAMMA1 as u32) - GAMMA1 + 1),
                 _ => core::array::from_fn(|_| g.below(Q as u32)),
             };
@@ -1693,7 +1816,7 @@ mod tests {
     #[test]
     fn pack_round_trips() {
         let mut g = Lcg(5);
-        for bits in [4, 10, 13, 20] {
+        for bits in [3, 4, 10, 13, 20] {
             let w: Poly = core::array::from_fn(|_| g.below(1 << bits));
             let mut bytes = vec![0u8; 32 * bits as usize];
             pack(&w, bits, &mut bytes);
@@ -1710,51 +1833,57 @@ mod tests {
         assert_eq!(bytes[0], 0x21);
     }
 
-    #[test]
-    fn hint_unpack_rejects_malformed_encodings() {
+    fn hint_unpack_rejects_malformed_encodings_for<P: Params, const K: usize>() {
+        let omega = P::OMEGA;
         let mut h = [[0; N]; K];
-        (h[0][3], h[0][200], h[2][0], h[5][255]) = (1, 1, 1, 1);
-        let mut y = [0u8; OMEGA + K];
-        hint_bit_pack(&h, &mut y);
-        assert_eq!(hint_bit_unpack(&y), Some(h));
+        (h[0][3], h[0][200], h[2][0], h[K - 1][255]) = (1, 1, 1, 1);
+        let mut y = vec![0u8; omega + K];
+        hint_bit_pack::<P, K>(&h, &mut y);
+        assert_eq!(hint_bit_unpack::<P, K>(&y), Some(h));
         // Line 4: a count that decreases, or exceeds ω.
-        let mut bad = y;
-        bad[OMEGA + 1] = 1;
-        assert_eq!(hint_bit_unpack(&bad), None, "decreasing count");
-        let mut bad = y;
-        bad[OMEGA + 5] = OMEGA as u8 + 1;
-        assert_eq!(hint_bit_unpack(&bad), None, "count above omega");
+        let mut bad = y.clone();
+        bad[omega + 1] = 1;
+        assert_eq!(hint_bit_unpack::<P, K>(&bad), None, "decreasing count");
+        let mut bad = y.clone();
+        bad[omega + K - 1] = omega as u8 + 1;
+        assert_eq!(hint_bit_unpack::<P, K>(&bad), None, "count above omega");
         // Line 9: indices not strictly increasing within one polynomial.
-        let mut bad = y;
+        let mut bad = y.clone();
         (bad[0], bad[1]) = (200, 3);
-        assert_eq!(hint_bit_unpack(&bad), None, "decreasing index");
-        let mut bad = y;
+        assert_eq!(hint_bit_unpack::<P, K>(&bad), None, "decreasing index");
+        let mut bad = y.clone();
         bad[1] = 3;
-        assert_eq!(hint_bit_unpack(&bad), None, "repeated index");
+        assert_eq!(hint_bit_unpack::<P, K>(&bad), None, "repeated index");
         // Across polynomials the index may restart.
         assert_eq!(y[2], 0);
         // Line 17: nonzero padding.
-        let mut bad = y;
-        bad[OMEGA - 1] = 1;
-        assert_eq!(hint_bit_unpack(&bad), None, "nonzero padding");
+        let mut bad = y.clone();
+        bad[omega - 1] = 1;
+        assert_eq!(hint_bit_unpack::<P, K>(&bad), None, "nonzero padding");
         // At most ω ones fit.
-        let mut full = [0u8; OMEGA + K];
-        for (i, b) in full[..OMEGA].iter_mut().enumerate() {
+        let mut full = vec![0u8; omega + K];
+        for (i, b) in full[..omega].iter_mut().enumerate() {
             *b = i as u8;
         }
-        full[OMEGA..].fill(OMEGA as u8);
-        let h = hint_bit_unpack(&full).unwrap();
-        assert_eq!(h[0].iter().sum::<i32>(), OMEGA as i32);
+        full[omega..].fill(omega as u8);
+        let h = hint_bit_unpack::<P, K>(&full).unwrap();
+        assert_eq!(h[0].iter().sum::<i32>(), omega as i32);
+    }
+
+    #[test]
+    fn hint_unpack_rejects_malformed_encodings() {
+        hint_unpack_rejects_malformed_encodings_for::<Dsa65, 6>();
+        hint_unpack_rejects_malformed_encodings_for::<Dsa87, 8>();
     }
 
     /// Algorithm 29 as written, with indexed accesses.
-    fn sample_in_ball_spec(rho: &[u8]) -> Poly {
+    fn sample_in_ball_spec(rho: &[u8], tau: usize) -> Poly {
         let mut stream = vec![0u8; 136 * 8];
         shake256(&[rho], &mut stream);
         let h = u64::from_le_bytes(stream[..8].try_into().unwrap());
         let mut pos = 8;
         let mut c = [0i32; N];
-        for i in N - TAU..N {
+        for i in N - tau..N {
             let mut j = stream[pos] as usize;
             pos += 1;
             while j > i {
@@ -1762,25 +1891,44 @@ mod tests {
                 pos += 1;
             }
             c[i] = c[j];
-            c[j] = if (h >> (i + TAU - N)) & 1 == 1 { -1 } else { 1 };
+            c[j] = if (h >> (i + tau - N)) & 1 == 1 { -1 } else { 1 };
         }
         c
     }
 
-    #[test]
-    fn sample_in_ball_matches_algorithm_29() {
-        let mut g = Lcg(6);
+    fn sample_in_ball_matches_algorithm_29_for<P: Params>(seed: u64) {
+        let mut g = Lcg(seed);
         for _ in 0..200 {
-            let rho: [u8; CTILDE_BYTES] = core::array::from_fn(|_| g.next() as u8);
-            let c = sample_in_ball(&rho);
-            assert_eq!(c, sample_in_ball_spec(&rho));
-            assert_eq!(c.iter().filter(|&&x| x != 0).count(), TAU);
+            let rho: Vec<u8> = (0..P::CTILDE_BYTES).map(|_| g.next() as u8).collect();
+            let c = sample_in_ball::<P>(&rho);
+            assert_eq!(c, sample_in_ball_spec(&rho, P::TAU));
+            assert_eq!(c.iter().filter(|&&x| x != 0).count(), P::TAU);
         }
     }
 
     #[test]
-    fn rejection_samplers_match_their_algorithms() {
-        // Algorithm 31 with η = 4, one byte at a time.
+    fn sample_in_ball_matches_algorithm_29() {
+        sample_in_ball_matches_algorithm_29_for::<Dsa65>(6);
+        sample_in_ball_matches_algorithm_29_for::<Dsa87>(7);
+    }
+
+    /// Algorithm 15 as written, with `mod`.
+    fn coeff_from_half_byte_spec(eta: i32, b: i32) -> Option<i32> {
+        match eta {
+            2 if b < 15 => Some(2 - b % 5),
+            4 if b < 9 => Some(4 - b),
+            _ => None,
+        }
+    }
+
+    fn rejection_samplers_match_their_algorithms_for<P: Params, const K: usize, const L: usize>() {
+        // Algorithm 15 for every nibble.
+        for b in 0..16 {
+            let got = half_byte_accepted::<P>(b).then(|| coeff_from_half_byte::<P>(b));
+            assert_eq!(got, coeff_from_half_byte_spec(P::ETA, b), "b = {b}");
+        }
+
+        // Algorithm 31, one byte at a time.
         let rho_prime = [0x5cu8; 64];
         let mut stream = vec![0u8; 136 * 8];
         shake256(&[rho_prime.as_slice(), &3u16.to_le_bytes()], &mut stream);
@@ -1790,19 +1938,22 @@ mod tests {
             let z = stream[pos];
             pos += 1;
             for b in [z & 15, z >> 4] {
-                if b < 9 && j < N {
-                    want[j] = 4 - b as i32;
+                if let (Some(c), true) = (coeff_from_half_byte_spec(P::ETA, b as i32), j < N) {
+                    want[j] = c;
                     j += 1;
                 }
             }
         }
         let mut got = [0; N];
-        rej_bounded_poly(&rho_prime, 3, &mut got);
+        rej_bounded_poly::<P>(&rho_prime, 3, &mut got);
         assert_eq!(got, want);
+        assert!(got.iter().all(|c| c.abs() <= P::ETA));
+        assert!(got.contains(&P::ETA) && got.contains(&-P::ETA));
 
         // Algorithm 30 for every entry, through the paired sampler.
         let rho = [0xa7u8; 32];
-        let a = expand_a(&rho);
+        let a = expand_a::<K, L>(&rho);
+        assert_eq!(a.len(), K);
         for r in 0..K {
             for s in 0..L {
                 let mut one = [0; N];
@@ -1811,5 +1962,21 @@ mod tests {
                 assert!(one.iter().all(|&c| (0..Q).contains(&c)));
             }
         }
+    }
+
+    #[test]
+    fn rejection_samplers_match_their_algorithms() {
+        rejection_samplers_match_their_algorithms_for::<Dsa65, 6, 5>();
+        rejection_samplers_match_their_algorithms_for::<Dsa87, 8, 7>();
+        // An odd number of entries exercises the unpaired tail of ExpandA.
+        rejection_samplers_match_their_algorithms_for::<Dsa65, 3, 3>();
+    }
+
+    /// FIPS 204 Table 1: β = τ·η and the derived sizes.
+    #[test]
+    fn derived_parameters_match_table_1() {
+        assert_eq!((Dsa65::BETA, Dsa65::CTILDE_BYTES), (196, 48));
+        assert_eq!((Dsa87::BETA, Dsa87::CTILDE_BYTES), (120, 64));
+        assert_eq!((GAMMA1, GAMMA2), (524_288, 261_888));
     }
 }

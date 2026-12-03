@@ -11,6 +11,37 @@ open.
 | 2026-10-10 (follow-up) | Claude Mythos 5.1 (Anthropic) | `aeaedd9` | Timing verification: 1 hardware finding (operand-dependent multiply latency on Apple M5 without DIT) | Remediated: DIT, stack scrub, dudect and Valgrind checks in CI, proofs in CI |
 | 2026-11-20 | Claude Mythos 5.2 (Anthropic) | `46754f2`, findings re-checked at `6c1ae92` | 1 medium, 3 low, 4 informational | Medium already fixed on `main` by `19a4d3a`; the three low findings remediated in `0970a00`; informational items open. Follow-up the same day: `src/dsa.rs`, `src/keccak.rs` and the `src/kem.rs` changes reviewed at `6c1ae92`, no finding above informational |
 
+### Not yet reviewed
+
+The following were added on 2026-12-03, after the last review above, and
+have not been reviewed. This is a note of what is outstanding, not a review
+record.
+
+- ML-KEM-1024 in `src/kem.rs`: the du = 11 and dv = 5 compression and
+  encodings, and the ciphertext buffers sized for them.
+- ML-DSA-87 in `src/dsa.rs`, and the change that made that file generic over
+  the parameter set (const generics for k and ℓ, associated constants for
+  η, τ, λ and ω, η = 2 in `RejBoundedPoly`, Â allocated as a boxed slice).
+- `src/slh.rs`: SLH-DSA-SHAKE-256s and SLH-DSA-SHAKE-256f, new.
+
+Evidence so far: the NIST ACVP vectors for each new parameter set
+(`tests/kem_kat.rs`, `tests/dsa_kat.rs`, `tests/slh_kat.rs`), the fuzz
+targets, and for ML-KEM-1024 and ML-DSA-87 one clean dudect run on Apple M5
+(|t| ≤ 2.4). The Valgrind check has not yet run on the new cases under
+x86-64 Linux. Neither timing check covers SLH-DSA.
+
+One defect in reviewed code was found and fixed while adding these. The
+ML-KEM stack scrub was 32 KiB for every parameter set, and
+`tests/stack_scrub.rs` checked only that no secret remained, not that the
+scrub reached the deepest frame. In the debug profile decapsulation wrote
+below the scrubbed region for ML-KEM-512 and ML-KEM-768 (deepest write about
+39 KiB and 50 KiB below the caller), so residue from the operation could
+survive there. The release profile was covered. The scrub is now 48, 64 and
+80 KiB for the three sets, and the test asserts coverage for every parameter
+set of every scheme in both profiles. The ML-DSA scrub was raised from
+192 KiB to 256 KiB for ML-DSA-87, whose signing reaches 174 KiB in the debug
+profile.
+
 ---
 
 ## 2026-10-10 — Review of the ML-KEM library and its constant-time layer

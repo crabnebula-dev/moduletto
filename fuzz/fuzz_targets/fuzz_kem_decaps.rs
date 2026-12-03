@@ -17,7 +17,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use moduletto::kem::{ml_kem_512, ml_kem_768, KemError};
+use moduletto::kem::{ml_kem_1024, ml_kem_512, ml_kem_768, KemError};
 use sha3::digest::{ExtendableOutput, Update, XofReader};
 use std::sync::OnceLock;
 
@@ -113,4 +113,5 @@ macro_rules! target {
 fuzz_target!(|data: &[u8]| {
     target!(ml_kem_512, 2, data);
     target!(ml_kem_768, 3, data);
+    target!(ml_kem_1024, 4, data);
 });

@@ -14,7 +14,7 @@
 //! that consumes them (rejection sampling, the ek and dk input checks) does
 //! not report. Shared secrets are declassified *here*, only to compare them.
 //!
-//! For ML-DSA-65 the library declassifies ρ, the public key, tr and the
+//! For ML-DSA-65 and ML-DSA-87 the library declassifies ρ, the public key, tr and the
 //! accepted signature. It also declassifies three decisions it branches on
 //! (see the `dsa` module documentation). The first is whether a signing
 //! iteration is rejected; FIPS 204 lets that loop count vary. The other two
@@ -26,8 +26,8 @@
 //!
 //! Off x86-64 Linux, or outside valgrind, this runs as a plain smoke test.
 
-use moduletto::dsa::ml_dsa_65;
-use moduletto::kem::{ml_kem_512, ml_kem_768, KemError};
+use moduletto::dsa::{ml_dsa_65, ml_dsa_87};
+use moduletto::kem::{ml_kem_1024, ml_kem_512, ml_kem_768, KemError};
 use moduletto::modn_ct::ConstantTimeOps;
 use moduletto::valgrind::{declassify, poison, running};
 use moduletto::{ModN, NTTPoly, KYBER_N};
@@ -45,7 +45,7 @@ struct Set {
     k: usize,
 }
 
-const SETS: [Set; 2] = [
+const SETS: [Set; 3] = [
     Set {
         name: "ML-KEM-512",
         keygen: |d, z| {
@@ -65,6 +65,16 @@ const SETS: [Set; 2] = [
         encaps: |ek, m| ml_kem_768::encaps_derand(ek, m).map(|(c, k)| (c.to_vec(), k)),
         decaps: ml_kem_768::decaps,
         k: 3,
+    },
+    Set {
+        name: "ML-KEM-1024",
+        keygen: |d, z| {
+            let (ek, dk) = ml_kem_1024::keygen_derand(d, z);
+            (ek.to_vec(), dk.to_vec())
+        },
+        encaps: |ek, m| ml_kem_1024::encaps_derand(ek, m).map(|(c, k)| (c.to_vec(), k)),
+        decaps: ml_kem_1024::decaps,
+        k: 4,
     },
 ];
 
@@ -110,53 +120,64 @@ fn kem(set: &Set) {
     );
 }
 
-fn dsa() {
-    // Key generation from a secret seed. The library declassifies pk and the
-    // copies of ρ and tr inside sk; K, s1, s2 and t0 stay undefined.
-    let mut xi = [0x44u8; 32];
-    poison(&mut xi);
-    let (pk, mut sk) = ml_dsa_65::keygen_internal(&xi);
+/// ML-DSA key generation and signing for one parameter set. `$msg` is
+/// chosen so that both signings reject at least once.
+macro_rules! dsa_check {
+    ($name:ident, $set:ident, $label:literal, $msg:expr) => {
+        fn $name() {
+            // Key generation from a secret seed. The library declassifies pk and the
+            // copies of ρ and tr inside sk; K, s1, s2 and t0 stay undefined.
+            let mut xi = [0x44u8; 32];
+            poison(&mut xi);
+            let (pk, mut sk) = $set::keygen_internal(&xi);
 
-    // As for dk above: a key loaded from storage would be defined, so mark
-    // its secret parts (K, then s1, s2 and t0) explicitly.
-    poison(&mut sk[32..64]);
-    poison(&mut sk[128..]);
+            // As for dk above: a key loaded from storage would be defined, so mark
+            // its secret parts (K, then s1, s2 and t0) explicitly.
+            poison(&mut sk[32..64]);
+            poison(&mut sk[128..]);
 
-    // Hedged signing with secret randomness, and deterministic signing. The
-    // library declassifies the accepted signature. The loop count is
-    // defined, since it counts declassified accept-or-reject decisions.
-    let m = b"valgrind ML-DSA-65";
-    let mut rnd = [0x55u8; 32];
-    poison(&mut rnd);
-    let (hedged, n_hedged) = ml_dsa_65::sign_iterations(&sk, m, b"ctx", &rnd).expect("sign");
-    let (det, n_det) = ml_dsa_65::sign_iterations(&sk, m, b"ctx", &[0; 32]).expect("sign");
-    // dudect times one-iteration signings only. These inputs take 4 and 3
-    // iterations, so memcheck also sees rejected iterations and the loop
-    // back. Keep it so if the inputs change.
-    assert!(
-        n_hedged > 1 && n_det > 1,
-        "ML-DSA-65: no rejected iteration ({n_hedged}, {n_det})"
-    );
+            // Hedged signing with secret randomness, and deterministic signing. The
+            // library declassifies the accepted signature. The loop count is
+            // defined, since it counts declassified accept-or-reject decisions.
+            let m: &[u8] = $msg;
+            let mut rnd = [0x55u8; 32];
+            poison(&mut rnd);
+            let (hedged, n_hedged) = $set::sign_iterations(&sk, m, b"ctx", &rnd).expect("sign");
+            let (det, n_det) = $set::sign_iterations(&sk, m, b"ctx", &[0; 32]).expect("sign");
+            // dudect times one-iteration signings only. These inputs take several
+            // iterations (4 and 3 for ML-DSA-65), so memcheck also sees rejected
+            // iterations and the loop back. Keep it so if the inputs change.
+            assert!(
+                n_hedged > 1 && n_det > 1,
+                concat!($label, ": no rejected iteration ({}, {})"),
+                n_hedged,
+                n_det
+            );
 
-    // Verification treats its inputs as public. None of them is poisoned
-    // here, so valgrind checks nothing secret in it. FIPS 204 section 3.6.3
-    // notes its intermediates can still be sensitive. The library wipes
-    // them, but verification is not constant-time.
-    assert!(
-        ml_dsa_65::verify(&pk, m, b"ctx", &hedged),
-        "ML-DSA-65: hedged signature rejected"
-    );
-    assert!(
-        ml_dsa_65::verify(&pk, m, b"ctx", &det),
-        "ML-DSA-65: deterministic signature rejected"
-    );
-    let mut bad = det;
-    bad[0] ^= 1;
-    assert!(
-        !ml_dsa_65::verify(&pk, m, b"ctx", &bad),
-        "ML-DSA-65: tampered signature accepted"
-    );
+            // Verification treats its inputs as public. None of them is poisoned
+            // here, so valgrind checks nothing secret in it. FIPS 204 section 3.6.3
+            // notes its intermediates can still be sensitive. The library wipes
+            // them, but verification is not constant-time.
+            assert!(
+                $set::verify(&pk, m, b"ctx", &hedged),
+                concat!($label, ": hedged signature rejected")
+            );
+            assert!(
+                $set::verify(&pk, m, b"ctx", &det),
+                concat!($label, ": deterministic signature rejected")
+            );
+            let mut bad = det;
+            bad[0] ^= 1;
+            assert!(
+                !$set::verify(&pk, m, b"ctx", &bad),
+                concat!($label, ": tampered signature accepted")
+            );
+        }
+    };
 }
+
+dsa_check!(dsa_65, ml_dsa_65, "ML-DSA-65", b"valgrind ML-DSA-65");
+dsa_check!(dsa_87, ml_dsa_87, "ML-DSA-87", b"valgrind ML-DSA-87 #4");
 
 fn field_ops() {
     type F = ModN<3329>;
@@ -198,7 +219,8 @@ fn main() {
     for set in &SETS {
         kem(set);
     }
-    dsa();
+    dsa_65();
+    dsa_87();
     field_ops();
     ntt_ops();
     println!("ok");

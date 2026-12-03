@@ -1,10 +1,18 @@
 # Moduletto Native Smart
 
-Optimized rust-based modular arithmetic and NTT for lattice cryptography. Includes ML-KEM-512 and ML-KEM-768 (FIPS 203) with an ARM64 NEON-accelerated int16 NTT in constant time, pure ML-DSA-65 (FIPS 204) signatures, as WASM, and with optional no_std. The `kem` and `dsa` modules need the `std` feature (on by default); the no_std builds provide the modular arithmetic and NTT only.
+Optimized rust-based modular arithmetic and NTT for lattice cryptography. Includes ML-KEM-512, ML-KEM-768 and ML-KEM-1024 (FIPS 203) with an ARM64 NEON-accelerated int16 NTT in constant time, pure ML-DSA-65 and ML-DSA-87 (FIPS 204) signatures, pure SLH-DSA-SHAKE-256s and SLH-DSA-SHAKE-256f (FIPS 205, the standardised SPHINCS+) signatures, as WASM, and with optional no_std. The `kem`, `dsa` and `slh` modules need the `std` feature (on by default); the no_std builds provide the modular arithmetic and NTT only.
+
+| NIST security category | KEM | Lattice signature | Hash-based signature |
+|---|---|---|---|
+| 1 | `kem::ml_kem_512` | | |
+| 3 | `kem::ml_kem_768` | `dsa::ml_dsa_65` | |
+| 5 | `kem::ml_kem_1024` | `dsa::ml_dsa_87` | `slh::slh_dsa_shake_256s`, `slh::slh_dsa_shake_256f` |
 
 ## ML-KEM API
 
-`moduletto::kem::ml_kem_512` and `moduletto::kem::ml_kem_768` (feature `std`, on by default):
+`moduletto::kem::ml_kem_512`, `moduletto::kem::ml_kem_768` and
+`moduletto::kem::ml_kem_1024` (feature `std`, on by default) have the same
+functions:
 
 ```rust
 use moduletto::kem::ml_kem_768;
@@ -16,7 +24,7 @@ let k_receiver = ml_kem_768::decaps(&dk, &c)?;            // checks dk (FIPS 203
 assert_eq!(k_sender, k_receiver);
 ```
 
-`tests/kem_kat.rs` runs the NIST ACVP vectors for both parameter sets against
+`tests/kem_kat.rs` runs the NIST ACVP vectors for all three parameter sets against
 these entry points: 25 keyGen, 25 encapsulation and 10 decapsulation cases
 each, plus 10 encapsulation-key and 10 decapsulation-key checks each.
 `tests/kat/extract.mjs` regenerates the vector files from an ACVP-Server
@@ -24,9 +32,15 @@ checkout.
 
 ## ML-DSA API
 
-`moduletto::dsa::ml_dsa_65` (feature `std`, on by default) is pure
-ML-DSA-65 (FIPS 204): public key 1952 bytes, private key 4032 bytes,
-signature 3309 bytes.
+`moduletto::dsa::ml_dsa_65` and `moduletto::dsa::ml_dsa_87` (feature `std`,
+on by default) are pure ML-DSA (FIPS 204) with the same functions.
+
+| | `ml_dsa_65` | `ml_dsa_87` |
+|---|---:|---:|
+| NIST security category | 3 | 5 |
+| public key | 1952 | 2592 |
+| private key | 4032 | 4896 |
+| signature | 3309 | 4627 |
 
 ```rust
 use moduletto::dsa::ml_dsa_65;
@@ -43,12 +57,48 @@ The context string may be at most 255 bytes. `sign_internal` and
 computed elsewhere. HashML-DSA (the pre-hash variant, Algorithms 4 and 5) is
 out of scope and not provided.
 
-`tests/dsa_kat.rs` runs the NIST ACVP vectors for ML-DSA-65: 25 keyGen
-cases, 90 sigGen cases and 45 sigVer cases. The sigGen cases cover the
+`tests/dsa_kat.rs` runs the NIST ACVP vectors for each parameter set: 25
+keyGen cases, 90 sigGen cases and 45 sigVer cases. The sigGen cases cover the
 pure, internal and external-μ interfaces, each deterministic and hedged. The
 sigVer cases include 36 negative cases. The HashML-DSA groups are skipped.
 The same file checks the context limit, input lengths and single-bit changes
 to signatures, keys, messages and contexts.
+
+## SLH-DSA API
+
+`moduletto::slh::slh_dsa_shake_256s` and `moduletto::slh::slh_dsa_shake_256f`
+(feature `std`, on by default) are pure SLH-DSA (FIPS 205), the standardised
+SPHINCS+, in its two category 5 parameter sets over SHAKE256. Its security
+rests on the hash function alone, not on lattices.
+
+| | `slh_dsa_shake_256s` | `slh_dsa_shake_256f` |
+|---|---:|---:|
+| public key | 64 | 64 |
+| private key | 128 | 128 |
+| signature | 29 792 | 49 856 |
+| signing, Apple M5 | 843 ms | 88 ms |
+| verification, Apple M5 | 1.2 ms | 2.3 ms |
+
+```rust
+use moduletto::slh::slh_dsa_shake_256f;
+
+// The three seeds come from a CSPRNG. addrnd = None selects deterministic
+// signing; Some(&random32) is the hedged variant.
+let (pk, sk) = slh_dsa_shake_256f::keygen_internal(&sk_seed, &sk_prf, &pk_seed); // Algorithm 18
+let sig = slh_dsa_shake_256f::sign(&sk, b"message", b"context", None)?;          // Algorithm 22
+assert!(slh_dsa_shake_256f::verify(&pk, b"message", b"context", &sig));          // Algorithm 24
+```
+
+`sign` returns a `Vec<u8>`; `sign_into` writes into an array you own.
+`sign_internal` and `verify_internal` take the formatted message M′
+(Algorithms 19 and 20). The SHA2 parameter sets and HashSLH-DSA (the
+pre-hash variant) are not provided. The timings are single runs of the
+scalar Keccak, one hash at a time; the two-lane FEAT_SHA3 Keccak that ML-KEM
+and ML-DSA use for sampling is not used here yet.
+
+`tests/slh_kat.rs` runs the NIST ACVP vectors for each parameter set: 10
+keyGen, 28 sigGen (external and internal, deterministic and hedged) and 28
+sigVer cases, 24 of them negative. The HashSLH-DSA groups are skipped.
 
 ## Security
 
@@ -56,26 +106,32 @@ to signatures, keys, messages and contexts.
   caller, who must draw them from a CSPRNG. With the `getrandom` feature,
   `keygen()` and `encaps(ek)` draw them from the operating system. ML-DSA
   takes ξ and `rnd` from the caller in the same way; with `getrandom`,
-  `ml_dsa_65::keygen()`, `ml_dsa_65::keygen_into` and
-  `ml_dsa_65::sign_hedged()` draw them from the operating system. Prefer
+  `keygen()`, `keygen_into` and `sign_hedged()` of `ml_dsa_65` and
+  `ml_dsa_87` draw them from the operating system. Prefer
   `keygen_into`, which leaves no copy of the private key above the scrub.
+  SLH-DSA takes its three seeds and `addrnd` from the caller; with
+  `getrandom`, its `keygen()` and `sign_hedged()` draw them from the
+  operating system.
 - **Secrets in memory.** Seeds, noise polynomials, Keccak states and the
   re-encryption state of decapsulation are wiped with `zeroize`; the internal
   key structs wipe themselves on drop; polynomials are transformed in place
-  rather than copied. After each ML-KEM operation returns, a 32 KiB stack
-  scrub overwrites the region its frames used, so spilled registers and
+  rather than copied. After each ML-KEM operation returns, a stack scrub of
+  48, 64 or 80 KiB (for ML-KEM-512, -768 and -1024) overwrites the region its frames used, so spilled registers and
   compiler temporaries are cleared too (libsodium's `sodium_stackzero`
   approach; best effort, not a guarantee). The returned decapsulation key and
   shared secret are plain arrays: wrap them in `zeroize::Zeroizing` or wipe
   them yourself. ML-DSA does the same for ρ′, K, s₁, s₂, t₀, ρ″, μ, the
   mask y, the rejected candidate signatures and the Keccak states. It
-  scrubs 192 KiB of stack after key generation and signing. Measured from
-  the scrubbing frame on Apple M5, signing uses about 71 KiB in release
-  builds and 133 KiB in debug builds; `tests/stack_scrub.rs` checks the
-  coverage. `ml_dsa_65::keygen_internal` and `ml_dsa_65::keygen()` return
+  scrubs 256 KiB of stack after key generation and signing. Measured from
+  the scrubbing frame on Apple M5, ML-DSA-87 signing, the deepest path, uses
+  about 91 KiB in release builds and 174 KiB in debug builds (ML-DSA-65:
+  69 KiB and 132 KiB). SLH-DSA wipes the FORS leaves it does not publish and
+  scrubs 64 KiB after key generation and signing. `tests/stack_scrub.rs`
+  checks the coverage for every parameter set of all three schemes in both
+  profiles. `keygen_internal` and `keygen()` of ML-DSA and SLH-DSA return
   the private key as a plain array. The by-value return can leave copies of
-  it in frames above the scrub. `ml_dsa_65::keygen_internal_into` and
-  `ml_dsa_65::keygen_into` write it straight into storage you own instead.
+  it in frames above the scrub. `keygen_internal_into` (and for ML-DSA
+  `keygen_into`) write it straight into storage you own instead.
   Verification wipes its buffers for tr, μ, w′, the w₁′ encoding and the
   recomputed c̃ (FIPS 204 section 3.6.3), and computes μ in place. It does
   not scrub the stack. Copies in callee frames, such as the Keccak
@@ -99,13 +155,16 @@ to signatures, keys, messages and contexts.
   differ in mean signing time. The claim is that signing time does not
   depend on secrets at a given loop count. `ExpandA` over the public seed ρ
   is variable-time, as in ML-KEM. Verification is not constant-time: it
-  treats its inputs as public.
+  treats its inputs as public. In SLH-DSA the secrets (SK.seed, SK.prf, the
+  WOTS+ chain starts and the unpublished FORS leaves) enter only SHAKE256;
+  the branches and indices of signing depend on the message digest and on
+  tree nodes, which the signature publishes.
 - **Timing: hardware.** Branch-free code is constant-time only if the
   instructions are. On AArch64 that holds for the listed instructions only
   while `PSTATE.DIT` is set: on Apple M5 a dependent chain of 64-bit
   multiplies takes ~25% longer on zero operands than on random ones with DIT
-  clear, and the same time with DIT set. The ML-KEM and ML-DSA entry points
-  therefore run under `moduletto::dit::with_dit`, which sets the bit for the
+  clear, and the same time with DIT set. The ML-KEM, ML-DSA and SLH-DSA
+  entry points therefore run under `moduletto::dit::with_dit`, which sets the bit for the
   call and restores it (a no-op off AArch64, or where FEAT_DIT is absent).
   Wrap your own secret computations on `modn_ct`/`ntt` in `with_dit` too. On
   Apple M3 and later DIT also disables the data-memory-dependent prefetcher
@@ -114,7 +173,8 @@ to signatures, keys, messages and contexts.
   `examples/ct_dudect.rs` is a [dudect](https://github.com/oreparaz/dudect)
   statistical test (Welch's t on interleaved input classes; |t| > 4.5 means a
   leak) over decapsulation valid-vs-tampered and fixed-vs-random message,
-  encapsulation, ML-DSA-65 signing under two private keys at the same
+  encapsulation (each for all three ML-KEM sets), ML-DSA-65 and ML-DSA-87
+  signing under two private keys at the same
   rejection-loop count (feature `ct-bench`), the NTT and the field
   operations, plus a CPU-only bench that shows the multiplier effect above
   with and without DIT.
@@ -122,12 +182,16 @@ to signatures, keys, messages and contexts.
   undefined for Valgrind memcheck, which reports any branch or memory address
   that depends on them (feature `valgrind-ct`, x86-64 Linux, scalar path).
   It covers ML-KEM key generation, encapsulation and decapsulation, and
-  ML-DSA-65 key generation and signing, with rejected iterations included.
+  ML-DSA-65 and ML-DSA-87 key generation and signing, with rejected
+  iterations included. Neither check covers SLH-DSA.
   The ML-DSA cases first passed under Valgrind in the CI constant-time job
   on 2026-10-28 (GitHub Actions run 40753126905).
-  Measured ML-KEM results are in [audits/](audits/). The ML-DSA additions
-  have no audit entry yet; the dudect figures measured while writing them
-  are in the header of `examples/ct_dudect.rs`.
+  Measured ML-KEM results are in [audits/](audits/); the dudect figures
+  measured while writing ML-DSA-65 are in the header of
+  `examples/ct_dudect.rs`. The ML-KEM-1024 and ML-DSA-87 cases were added
+  on 2026-12-03: their dudect benches ran clean on Apple M5 (|t| ≤ 2.4 in
+  one run), and their Valgrind cases have run only as a smoke test, off
+  x86-64 Linux, until the CI constant-time job runs them.
 
   ```bash
   cargo run --release --features ct-bench --example ct_dudect     # all benches once
@@ -138,7 +202,9 @@ to signatures, keys, messages and contexts.
   valgrind --tool=memcheck --error-exitcode=1 -q target/release/examples/valgrind_ct
   ```
 - **Reviews.** Security reviews and their remediation are recorded in
-  [audits/](audits/). Report vulnerabilities as described in
+  [audits/](audits/). The category 5 additions of 2026-12-03 (ML-KEM-1024,
+  ML-DSA-87 and the whole of `src/slh.rs`) are later than the last review
+  recorded there and have not been reviewed. Report vulnerabilities as described in
   [SECURITY.md](SECURITY.md).
 
 ## Conformance
@@ -230,10 +296,11 @@ required. See [BENCHMARKS.md](BENCHMARKS.md) for the measurement history.
 - **`modn.rs`** -- Generic `ModN<N>` type for modular arithmetic over any modulus < 2^31. Variable-time operations using i64 native register arithmetic (3x faster than i128).
 - **`modn_ct.rs`** -- Constant-time variant of `ModN` with side-channel resistant operations, backed by `subtle` optimisation barriers (built with `core_hint_black_box`, so the barrier is a register fence rather than a stack round-trip).
 - **`ntt.rs`** -- Number Theoretic Transform for `ModN<N>` polynomials (degree 256). Cooley-Tukey/Gentleman-Sande butterflies over a lazy, redundant coefficient representation, with a fully vectorised ARM64 NEON int16 backend and a portable i64 fallback. Both backends are cross-checked against each other in the test suite.
-- **`dit.rs`** -- `with_dit`: runs a closure with AArch64 `PSTATE.DIT` set, so the instructions the architecture lists are data-independent in timing. Used by every ML-KEM and ML-DSA entry point.
-- **`keccak.rs`** -- Keccak-f[1600], SHA-3 and SHAKE (FIPS 202), translated from XKCP, with a two-lane FEAT_SHA3 variant on AArch64. Shared by `kem` and `dsa`.
-- **`kem.rs`** -- ML-KEM-512 and ML-KEM-768 (FIPS 203): the NEON int16 path with inline Keccak, zeroization, stack scrub and DIT. Optional RNG-backed API behind `getrandom`.
-- **`dsa.rs`** -- Pure ML-DSA-65 (FIPS 204): a 32-bit Montgomery NTT over q = 8380417 with the FIPS 204 zetas, the pure, internal and external-μ interfaces, deterministic and hedged signing, zeroization, stack scrub and DIT. Optional RNG-backed API behind `getrandom`.
+- **`dit.rs`** -- `with_dit`: runs a closure with AArch64 `PSTATE.DIT` set, so the instructions the architecture lists are data-independent in timing. Used by every ML-KEM, ML-DSA and SLH-DSA entry point.
+- **`keccak.rs`** -- Keccak-f[1600], SHA-3 and SHAKE (FIPS 202), translated from XKCP, with a two-lane FEAT_SHA3 variant on AArch64. Shared by `kem`, `dsa` and `slh`.
+- **`kem.rs`** -- ML-KEM-512, ML-KEM-768 and ML-KEM-1024 (FIPS 203): the NEON int16 path with inline Keccak, zeroization, stack scrub and DIT. Optional RNG-backed API behind `getrandom`.
+- **`slh.rs`** -- Pure SLH-DSA-SHAKE-256s and SLH-DSA-SHAKE-256f (FIPS 205): WOTS+, XMSS, the hypertree and FORS over SHAKE256, the pure and internal interfaces, deterministic and hedged signing, stack scrub and DIT. Optional RNG-backed API behind `getrandom`.
+- **`dsa.rs`** -- Pure ML-DSA-65 and ML-DSA-87 (FIPS 204), generic over the parameter set: a 32-bit Montgomery NTT over q = 8380417 with the FIPS 204 zetas, the pure, internal and external-μ interfaces, deterministic and hedged signing, zeroization, stack scrub and DIT. Optional RNG-backed API behind `getrandom`.
 - **`valgrind.rs`** -- Valgrind client requests (poison, declassify) for the ctgrind-style check; feature `valgrind-ct`.
 - **`wasm.rs`** -- Optional WebAssembly bindings via `wasm-bindgen`.
 
@@ -316,10 +383,10 @@ cargo run --release --features ct-bench --example ct_dudect
 
 | Feature | Description |
 |---------|-------------|
-| `std` (default) | Standard library support; enables the `kem` and `dsa` modules |
+| `std` (default) | Standard library support; enables the `kem`, `dsa` and `slh` modules |
 | `alloc` | Heap allocation + `libm` for no_std math |
 | `wasm` | WebAssembly bindings via `wasm-bindgen` |
-| `getrandom` | `kem::*::keygen()`, `encaps(ek)`, `dsa::ml_dsa_65::keygen()`, `keygen_into` and `sign_hedged()` backed by the OS CSPRNG |
+| `getrandom` | `kem::*::keygen()` and `encaps(ek)`, `dsa::*::keygen()`, `keygen_into` and `sign_hedged()`, `slh::*::keygen()` and `sign_hedged()`, backed by the OS CSPRNG |
 | `valgrind-ct` | Valgrind memcheck hooks for `examples/valgrind_ct.rs` (x86-64 Linux); not for production builds |
 | `ct-bench` | Exposes the public ML-DSA signing-loop count to `examples/ct_dudect.rs`. Not for production |
 
@@ -336,7 +403,7 @@ moduletto = { version = "0.1", default-features = false, features = ["alloc"] }
 # WebAssembly
 moduletto = { version = "0.1", features = ["wasm"] }
 
-# ML-KEM and ML-DSA with OS randomness
+# ML-KEM, ML-DSA and SLH-DSA with OS randomness
 moduletto = { version = "0.1", features = ["getrandom"] }
 ```
 
@@ -371,7 +438,9 @@ not yet cover ML-DSA: its NTT over q = 8380417, the Montgomery reduction and
 the `Decompose` and `Power2Round` formulas in `src/dsa.rs` are checked by
 unit tests instead. Those tests compare the NTT with a schoolbook product
 and with Algorithm 41 as written, and compare `Decompose` and `Power2Round`
-with Algorithms 36 and 35 for every input in [0, q).
+with Algorithms 36 and 35 for every input in [0, q). SLH-DSA has no
+arithmetic to prove; its unit tests check `base_2^b`, the WOTS+ checksum and
+that XMSS signatures lead back to the tree root.
 
 ### Prerequisites
 
@@ -459,12 +528,14 @@ done
 | `fuzz_ntt_roundtrip` | NTT -> INTT roundtrip for arbitrary polynomials, CT vs VT NTT agreement |
 | `fuzz_ct_primitives` | ct_select, ct_swap, ct_eq, ct_lt: specification compliance, reflexivity, double-swap identity |
 | `fuzz_poly_mul` | NTT polynomial multiplication vs schoolbook (ground truth), CT vs VT agreement |
-| `fuzz_dsa_sig_decode` | ML-DSA-65 signature decoding (sigDecode, HintBitUnpack): arbitrary and spliced signatures verify only if they equal the real one |
-| `fuzz_dsa_key_decode` | ML-DSA-65 key decoding: arbitrary and spliced public keys verify only if they equal the real one; spliced private keys sign deterministically without panicking |
-| `fuzz_dsa_roundtrip` | ML-DSA-65 key generation, signing and verification from fuzzed ξ, rnd, context and message, across the pure, internal and external-μ interfaces |
+| `fuzz_dsa_sig_decode` | ML-DSA-65 and ML-DSA-87 signature decoding (sigDecode, HintBitUnpack): arbitrary and spliced signatures verify only if they equal the real one |
+| `fuzz_dsa_key_decode` | ML-DSA-65 and ML-DSA-87 key decoding: arbitrary and spliced public keys verify only if they equal the real one; spliced private keys sign deterministically without panicking |
+| `fuzz_slh_sig_decode` | SLH-DSA-SHAKE-256f and -256s signature and public key decoding: arbitrary and spliced signatures and keys verify only if they equal the real ones |
+| `fuzz_dsa_roundtrip` | ML-DSA-65 and ML-DSA-87 key generation, signing and verification from fuzzed ξ, rnd, context and message, across the pure, internal and external-μ interfaces |
 
 CI (the `fuzz` job in `.github/workflows/ci.yml`) builds every target with
-`nightly-2026-10-24` and runs the three ML-DSA targets for 30 seconds each.
+`nightly-2026-10-24` and runs the ML-DSA, ML-KEM and SLH-DSA targets for 30
+seconds each.
 
 Crash artifacts are saved to `fuzz/artifacts/<target>/` and can be replayed with:
 
@@ -501,4 +572,6 @@ dual licensed as above, without any additional terms or conditions.
 - The ML-DSA zetas are those of FIPS 204 Appendix B. The `reduce32` and
   `Decompose` formulas in `src/dsa.rs` follow the pqcrystals Dilithium
   reference implementation (CC0-1.0 or Apache-2.0).
+- `src/slh.rs` was written from the pseudocode of FIPS 205 and includes no
+  third-party source.
 - `tests/kat/` holds NIST ACVP-Server test vectors (a US Government work).

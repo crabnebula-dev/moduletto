@@ -31,7 +31,7 @@ jobs:
           cargo clippy --all-targets --features getrandom -- -D warnings
           # examples/ct_dudect.rs needs the bench-only ct-bench feature.
           cargo clippy --all-targets --features ct-bench -- -D warnings
-      - name: Tests, including the NIST ACVP ML-KEM and ML-DSA vectors (release)
+      - name: Tests, including the NIST ACVP ML-KEM, ML-DSA and SLH-DSA vectors (release)
         run: cargo test --release
       - name: Tests with overflow checks (debug)
         run: cargo test
@@ -73,8 +73,8 @@ jobs:
           cargo run --release --features ct-bench --example ct_dudect | tee dudect.log
           # hw_mul64_zero_vs_random measures the CPU with DIT clear and is
           # expected to report a difference; it is not part of the gate.
-          # The gate also fails unless all 11 benches reported exactly once
-          # (10 gated, 1 not) and the run printed its completion line. Update
+          # The gate also fails unless all 15 benches reported exactly once
+          # (14 gated, 1 not) and the run printed its completion line. Update
           # the counts when a bench is added; never to drop one.
           awk '/max t =/ {
                  name = $2
@@ -85,12 +85,13 @@ jobs:
                /^dudect benches complete/ { done = 1 }
                END { printf "gated benches = %d (distinct %d), ungated = %d, complete = %d\n", gated, distinct, ungated, done
                      printf "worst gated |t| = %.3f\n", worst
-                     exit (worst > 10 || gated != 10 || distinct != 10 || ungated != 1 || !done) }' dudect.log
+                     exit (worst > 10 || gated != 14 || distinct != 14 || ungated != 1 || !done) }' dudect.log
 
   fuzz:
     # Builds every fuzz target and runs the ML-DSA ones (signature and key
-    # decoding, sign-then-verify round trips) and the ML-KEM ones (ciphertext
-    # and key decoding, implicit rejection, round trips) for 30 seconds each.
+    # decoding, sign-then-verify round trips), the ML-KEM ones (ciphertext
+    # and key decoding, implicit rejection, round trips) and the SLH-DSA one
+    # (signature and key decoding) for 30 seconds each, on every parameter set.
     # macOS arm64 covers the AArch64-only paths (two-lane SHA3 sampling, DIT).
     strategy:
       fail-fast: false
@@ -106,10 +107,10 @@ jobs:
         run: cargo install cargo-fuzz --locked
       - name: Build the fuzz targets
         run: cargo +nightly-2026-10-24 fuzz build
-      - name: Run the ML-DSA and ML-KEM fuzz targets
+      - name: Run the ML-DSA, ML-KEM and SLH-DSA fuzz targets
         run: |
           for target in fuzz_dsa_sig_decode fuzz_dsa_key_decode fuzz_dsa_roundtrip \
-                        fuzz_kem_decaps fuzz_kem_encaps; do
+                        fuzz_kem_decaps fuzz_kem_encaps fuzz_slh_sig_decode; do
             cargo +nightly-2026-10-24 fuzz run "$target" -- -max_total_time=30
           done
 
