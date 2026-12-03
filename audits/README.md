@@ -11,7 +11,7 @@ open.
 | 2026-10-10 (follow-up) | Claude Mythos 5.1 (Anthropic) | `aeaedd9` | Timing verification: 1 hardware finding (operand-dependent multiply latency on Apple M5 without DIT) | Remediated: DIT, stack scrub, dudect and Valgrind checks in CI, proofs in CI |
 | 2026-11-20 | Claude Mythos 5.2 (Anthropic) | `46754f2`, findings re-checked at `6c1ae92` | 1 medium, 3 low, 4 informational | Medium already fixed on `main` by `19a4d3a`; the three low findings remediated in `0970a00`; informational items open. Follow-up the same day: `src/dsa.rs`, `src/keccak.rs` and the `src/kem.rs` changes reviewed at `6c1ae92`, no finding above informational |
 | 2026-12-03 | Claude Opus 5.5 (Anthropic), after passes by Claude Fable 5.2 and Claude Mythos 5.2 | `db09eda` | No finding at medium or above; 2 informational, 7 observations | Both informational findings fixed (`db09eda` and the commit that adds this record); observations O1 to O3 remediated in `cef8bae`, O4 to O7 open. All reviewers are AI models from one developer: read the limitation in the record |
-| 2026-12-03 (external) | External reviewer, AI-assisted, with executed tests and differential comparison against OpenSSL 3.5.9 | `main` archive, matching `d60382f` | 1 medium, 5 low | All six accepted and remediated in the commit that adds this record; the review's wider recommendations (human review, ARM64 timing in CI) are partly open |
+| 2026-12-03 (external) | External reviewer, AI-assisted, with executed tests and differential comparison against OpenSSL 3.5.9 | `main` archive, matching `d60382f` | 1 medium, 5 low | All six accepted and remediated on `audit/2026-12-03-review-2` (`34a58d6` and later); a pre-existing build failure on non-Apple AArch64, found by the new CI job, fixed too; the review's wider recommendations (human review, ARM64 timing in CI) are partly open |
 
 ---
 
@@ -888,8 +888,8 @@ hedged signatures (SLH-DSA keys were imported, not regenerated from seeds).
 It found no key-recovery attack, forgery, memory-safety defect in the
 library, or failing vector.
 
-All six findings were accepted by the operator and are remediated in the
-commit that adds this record, on branch `audit/2026-12-03-review-2`.
+All six findings were accepted by the operator and are remediated on branch
+`audit/2026-12-03-review-2`, starting with `34a58d6`.
 
 ### Findings
 
@@ -945,6 +945,25 @@ All 14 gated benches stayed below the 4.5 threshold; the worst was
 `dsa_87_sign_key_a_vs_key_b`, at |t| = 3.08. The ungated hardware probe
 shows what is at stake on this core: a multiply chain on zero versus random
 operands gives t = −147.5 with DIT clear, and t = 1.93 under `with_dit`.
+
+### A defect found by the new CI job: no build on non-Apple AArch64
+
+The first CI run of `dit-codegen` failed for `aarch64-unknown-linux-gnu`,
+and not because of the change above. `src/dit.rs` named the register `DIT`
+in its `mrs` and `msr` instructions. Assemblers accept that name only when
+the target CPU declares FEAT_DIT. Apple's targets do, but generic ARMv8
+targets do not, so on aarch64 Linux (and with `-C target-cpu=generic`
+anywhere) the crate failed to compile with "expected readable system
+register". This has been true since DIT support was added. CI built AArch64
+only on macOS, so it went unnoticed.
+
+**Change.** The instructions name the register by its encoding,
+`S3_3_C4_C2_5`, which every ARMv8 assembler accepts. Whether they run is
+still decided at run time by `dit::available`. Verified locally with
+`-C target-cpu=generic` (library build and `check.py`) and by the
+`dit-codegen` job for `aarch64-unknown-linux-gnu`, which now also guards
+the build on that target. On Apple M5 the DIT tests and the codegen check
+pass unchanged.
 
 ### L01. Low — the identity of the modulus 1
 
@@ -1044,6 +1063,8 @@ On macOS arm64 (Apple M5), rustc 1.98.1:
   checks pass.
 - `cargo run --release --features ct-bench --example ct_dudect` on Apple
   M5: 15 benches, worst gated |t| = 3.08 (threshold 4.5).
+- `RUSTFLAGS="-C target-cpu=generic"`: the library builds, and `check.py`
+  passes with the register printed as `S3_3_C4_C2_5`.
 
 ### Residual risks
 

@@ -57,7 +57,8 @@ def functions(asm: str) -> dict[str, list[str]]:
 
 
 def dit_writes(body: list[str]) -> list[int]:
-    return [i for i, l in enumerate(body) if re.match(r"msr\s+DIT\b", l)]
+    # LLVM prints the register as DIT or by its encoding, depending on the target CPU.
+    return [i for i, l in enumerate(body) if re.match(r"msr\s+(DIT|S3_3_C4_C2_5)\b", l, re.I)]
 
 
 def executed(fns: dict[str, list[str]], lines: list[str], depth: int = 0) -> list[str]:

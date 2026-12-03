@@ -25,12 +25,19 @@ mod imp {
     /// Bit 24 of the DIT system register.
     pub const BIT: u64 = 1 << 24;
 
+    // The register is named by its encoding, S3_3_C4_C2_5 (op0 3, op1 3,
+    // CRn 4, CRm 2, op2 5), not as `DIT`: assemblers accept the name only
+    // when the target CPU declares FEAT_DIT, which Apple's targets do and
+    // generic ARMv8 targets such as aarch64-unknown-linux-gnu do not, so the
+    // crate did not build there. Whether the instructions may run is decided
+    // at run time by `available`.
+
     /// # Safety
     /// The core must implement FEAT_DIT; otherwise the instruction is undefined.
     #[inline(always)]
     pub unsafe fn read() -> u64 {
         let v: u64;
-        core::arch::asm!("mrs {0}, DIT", out(reg) v, options(nomem, nostack, preserves_flags));
+        core::arch::asm!("mrs {0}, S3_3_C4_C2_5", out(reg) v, options(nomem, nostack, preserves_flags));
         v
     }
 
@@ -41,7 +48,7 @@ mod imp {
     /// stores of the protected computation cannot move across it.
     #[inline(always)]
     pub unsafe fn write(v: u64) {
-        core::arch::asm!("msr DIT, {0}", in(reg) v, options(nostack, preserves_flags));
+        core::arch::asm!("msr S3_3_C4_C2_5, {0}", in(reg) v, options(nostack, preserves_flags));
     }
 
     /// Hide `x` from the optimiser at this point in the program: the empty
