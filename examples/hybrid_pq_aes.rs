@@ -23,8 +23,8 @@
 //! ```
 //!
 //! The KEM is the library's own, validated against the NIST ACVP vectors.
-//! Randomness comes from the operating system through `OsRng` (`rand_core`,
-//! pulled in by `aes-gcm`); with the crate's `getrandom` feature,
+//! Randomness comes from the operating system through the `Generate` trait
+//! of `aes-gcm` (backed by `getrandom`); with the crate's `getrandom` feature,
 //! `ml_kem_512::keygen()` and `ml_kem_512::encaps(&ek)` do the same without
 //! an extra dependency. Secrets are held in `Zeroizing` so they are wiped on
 //! drop.
@@ -33,8 +33,8 @@
 //!   cargo run --release --example hybrid_pq_aes
 
 use aes_gcm::{
-    aead::{rand_core::RngCore, Aead, KeyInit, OsRng},
-    AeadCore, Aes256Gcm,
+    aead::{Aead, Generate, KeyInit},
+    Aes256Gcm,
 };
 use moduletto::kem::ml_kem_512::{self, CT_BYTES, DK_BYTES, EK_BYTES};
 use moduletto::kem::KemError;
@@ -47,10 +47,8 @@ struct KeyPair {
 }
 
 fn keygen() -> KeyPair {
-    let mut d = Zeroizing::new([0u8; 32]);
-    let mut z = Zeroizing::new([0u8; 32]);
-    OsRng.fill_bytes(&mut *d);
-    OsRng.fill_bytes(&mut *z);
+    let d = Zeroizing::new(<[u8; 32]>::generate());
+    let z = Zeroizing::new(<[u8; 32]>::generate());
     let (ek, dk) = ml_kem_512::keygen_derand(&d, &z);
     KeyPair {
         ek,
@@ -92,20 +90,19 @@ impl std::fmt::Display for HybridError {
 /// Encrypt `plaintext` for the holder of `ek`.
 fn hybrid_encrypt(ek: &[u8], plaintext: &[u8]) -> Result<HybridCiphertext, HybridError> {
     // Fresh encapsulation randomness; `encaps_derand` checks ek (FIPS 203 7.2).
-    let mut m = Zeroizing::new([0u8; 32]);
-    OsRng.fill_bytes(&mut *m);
+    let m = Zeroizing::new(<[u8; 32]>::generate());
     let (kem_ct, shared_secret) = ml_kem_512::encaps_derand(ek, &m)?;
     let shared_secret = Zeroizing::new(shared_secret);
 
     let cipher = Aes256Gcm::new_from_slice(&*shared_secret).expect("32-byte key");
-    let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+    let nonce = <[u8; 12]>::generate();
     let aes_ct = cipher
-        .encrypt(&nonce, plaintext)
+        .encrypt((&nonce).into(), plaintext)
         .map_err(|_| HybridError::Authentication)?;
 
     Ok(HybridCiphertext {
         kem_ct,
-        nonce: nonce.into(),
+        nonce,
         aes_ct,
     })
 }
@@ -119,7 +116,7 @@ fn hybrid_decrypt(kp: &KeyPair, ct: &HybridCiphertext) -> Result<Vec<u8>, Hybrid
     let shared_secret = Zeroizing::new(ml_kem_512::decaps(&*kp.dk, &ct.kem_ct)?);
     let cipher = Aes256Gcm::new_from_slice(&*shared_secret).expect("32-byte key");
     cipher
-        .decrypt(aes_gcm::Nonce::from_slice(&ct.nonce), ct.aes_ct.as_ref())
+        .decrypt((&ct.nonce).into(), ct.aes_ct.as_ref())
         .map_err(|_| HybridError::Authentication)
 }
 
