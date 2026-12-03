@@ -675,6 +675,7 @@ dependencies = [
  "criterion",
  "dudect-bencher",
  "getrandom",
+ "js-sys",
  "libm",
  "moduletto",
  "sha3",
@@ -685,40 +686,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "moduletto-bindings"
-version = "0.1.0"
-dependencies = [
- "getrandom",
- "moduletto",
- "zeroize",
-]
-
-[[package]]
 name = "moduletto-ffi"
 version = "0.1.0"
 dependencies = [
- "moduletto-bindings",
+ "moduletto",
 ]
 
 [[package]]
 name = "moduletto-node"
 version = "0.1.0"
 dependencies = [
- "moduletto-bindings",
+ "moduletto",
  "napi",
  "napi-build",
  "napi-derive",
- "zeroize",
-]
-
-[[package]]
-name = "moduletto-wasm"
-version = "0.1.0"
-dependencies = [
- "getrandom",
- "js-sys",
- "moduletto-bindings",
- "wasm-bindgen",
  "zeroize",
 ]
 

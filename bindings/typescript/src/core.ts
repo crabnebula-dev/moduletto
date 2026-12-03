@@ -1,6 +1,6 @@
 /**
  * The parameter-set classes, over a backend: the native Node.js addon
- * (`bindings/node`) or the WebAssembly build (`bindings/wasm`). Both export
+ * (`bindings/node`) or the crate's `wasm` build (`src/wasm/pq.rs`). Both export
  * the same functions; results of several values come back concatenated and
  * are split here by the set's sizes.
  *

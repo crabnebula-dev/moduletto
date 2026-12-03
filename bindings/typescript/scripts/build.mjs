@@ -32,8 +32,9 @@ if (!args.has("--no-native")) {
 }
 
 if (!args.has("--no-wasm")) {
-  run("cargo", ["build", "--release", "-p", "moduletto-wasm", "--target", "wasm32-unknown-unknown"]);
-  const wasm = join(root, "target", "wasm32-unknown-unknown", "release", "moduletto_wasm.wasm");
+  // The crate's own `wasm` feature: the KEM and signature exports (src/wasm/pq.rs).
+  run("cargo", ["build", "--release", "--lib", "-p", "moduletto", "--features", "wasm", "--target", "wasm32-unknown-unknown"]);
+  const wasm = join(root, "target", "wasm32-unknown-unknown", "release", "moduletto.wasm");
   const bindgen = process.env.WASM_BINDGEN ?? "wasm-bindgen";
   for (const target of ["nodejs", "web"]) {
     const out = join(pkg, "wasm", target === "nodejs" ? "node" : "web");

@@ -306,7 +306,8 @@ required. See [BENCHMARKS.md](BENCHMARKS.md) for the measurement history.
 - **`slh.rs`** -- Pure SLH-DSA-SHAKE-256s and SLH-DSA-SHAKE-256f (FIPS 205): WOTS+, XMSS, the hypertree and FORS over SHAKE256, the pure and internal interfaces, deterministic and hedged signing, stack scrub and DIT. Optional RNG-backed API behind `getrandom`.
 - **`dsa.rs`** -- Pure ML-DSA-65 and ML-DSA-87 (FIPS 204), generic over the parameter set: a 32-bit Montgomery NTT over q = 8380417 with the FIPS 204 zetas, the pure, internal and external-μ interfaces, deterministic and hedged signing, zeroization, stack scrub and DIT. Optional RNG-backed API behind `getrandom`.
 - **`valgrind.rs`** -- Valgrind client requests (poison, declassify) for the ctgrind-style check; feature `valgrind-ct`.
-- **`wasm.rs`** -- Optional WebAssembly bindings via `wasm-bindgen`.
+- **`wasm.rs`** -- Optional WebAssembly bindings via `wasm-bindgen`: ML-KEM, ML-DSA and SLH-DSA (`wasm/pq.rs`, used by `bindings/typescript`) and the arithmetic demo.
+- **`bindings.rs`** -- The safe API dispatched by parameter set, shared by the WebAssembly exports, the C ABI and the Node.js addon (`bindings` feature, hidden from the docs).
 
 ### Kyber Benchmark (`examples/kyber_benchmark.rs`)
 
@@ -389,7 +390,8 @@ cargo run --release --features ct-bench --example ct_dudect
 |---------|-------------|
 | `std` (default) | Standard library support; enables the `kem`, `dsa` and `slh` modules |
 | `alloc` | Heap allocation + `libm` for no_std math |
-| `wasm` | WebAssembly bindings via `wasm-bindgen` |
+| `wasm` | WebAssembly bindings via `wasm-bindgen`: ML-KEM, ML-DSA and SLH-DSA (key generation, encapsulation, signing, verification), plus the arithmetic demo. Implies `bindings`; randomness from `Crypto.getRandomValues` on wasm32-unknown-unknown |
+| `bindings` | `moduletto::bindings`, the safe API dispatched by parameter-set id, for the language bindings in `bindings/` (hidden from the docs; applications use `kem`, `dsa` and `slh`). Implies `getrandom` |
 | `getrandom` | `kem::*::keygen()` and `encaps(ek)`, `dsa::*::keygen()`, `keygen_into` and `sign_hedged()`, `slh::*::keygen()` and `sign_hedged()`, backed by the OS CSPRNG |
 | `valgrind-ct` | Valgrind memcheck hooks for `examples/valgrind_ct.rs` (x86-64 Linux); not for production builds |
 | `ct-bench` | Exposes the public ML-DSA signing-loop count to `examples/ct_dudect.rs`. Not for production |
@@ -415,7 +417,8 @@ moduletto = { version = "0.1", features = ["getrandom"] }
 ## Language bindings
 
 The KEM and signature APIs are also available from C, WebAssembly, Go,
-Python, PHP and TypeScript, through one C ABI and one WebAssembly build; see
+Python, PHP and TypeScript, through one C ABI and the crate's own `wasm`
+feature; see
 [`bindings/`](bindings/README.md).
 
 | Language | Package | Over |

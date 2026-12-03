@@ -6,9 +6,9 @@ Python, PHP and TypeScript.
 
 | Directory | What it is | Built with |
 |-----------|------------|------------|
-| [`common/`](common) | Rust crate `moduletto-bindings`: one safe dispatch layer by parameter-set id; every binding goes through it | Cargo |
+| [`../src/bindings.rs`](../src/bindings.rs) | Feature `bindings`: one safe dispatch layer by parameter-set id; every binding goes through it | Cargo |
+| [`../src/wasm/pq.rs`](../src/wasm/pq.rs) | Feature `wasm` (the crate's existing WebAssembly build): the KEM and signature exports, next to the arithmetic demo | Cargo, wasm-bindgen |
 | [`c/`](c) | Rust crate `moduletto-ffi`: the C ABI, `libmoduletto_ffi.{so,dylib,dll,a}`, and [`include/moduletto.h`](c/include/moduletto.h) | Cargo |
-| [`wasm/`](wasm) | Rust crate `moduletto-wasm`: WebAssembly exports (wasm-bindgen) | Cargo, wasm-bindgen |
 | [`node/`](node) | Rust crate `moduletto-node`: Node.js native addon (N-API) | Cargo |
 | [`go/`](go) | Go package, cgo over the static C library | Go |
 | [`python/`](python) | Python package, ctypes over the shared C library | none |
@@ -25,8 +25,11 @@ API:
 - Signatures: key generation (random or from a seed), hedged and
   deterministic signing with a context string, and verification.
 
-The `hazmat` interfaces (`sign_internal`, `verify_internal`), derandomised
-encapsulation and the arithmetic modules are not exposed.
+The `hazmat` interfaces (`sign_internal`, `verify_internal`) and
+derandomised encapsulation are not exposed. The arithmetic modules are not
+exposed either, except that the `wasm` build still carries the arithmetic
+demo exports of `examples/wasm_demo`; the TypeScript package does not wrap
+them.
 
 ## Conventions
 
@@ -54,7 +57,8 @@ encapsulation and the arithmetic modules are not exposed.
 From the repository root:
 
 ```sh
-cargo test --release -p moduletto-bindings -p moduletto-ffi   # Rust layers
+cargo test --release --features bindings --lib bindings::     # dispatch layer
+cargo test --release -p moduletto-ffi                          # C ABI
 bindings/c/tests/run.sh                                        # C
 (cd bindings/python && PYTHONPATH=src python3 -m unittest discover -s tests)
 (cd bindings/go && go test ./...)

@@ -1,7 +1,7 @@
 //! Node.js native addon for the TypeScript package (`bindings/typescript`).
 //!
 //! The same functions, names and conventions as the WebAssembly build
-//! (`bindings/wasm`): numeric parameter-set ids, concatenated results, and
+//! (the `wasm` feature, `src/wasm/pq.rs`): numeric parameter-set ids, concatenated results, and
 //! errors thrown as `Error("moduletto error <code>: <message>")`. On
 //! AArch64 the native build keeps the core library's DIT protection, which
 //! WebAssembly cannot have.
@@ -11,8 +11,8 @@
 
 #![deny(unsafe_code)] // `#[napi]` expands to code that allows it locally
 
-use moduletto_bindings as b;
-use moduletto_bindings::{Error, Set};
+use moduletto::bindings as b;
+use moduletto::bindings::{Error, Set};
 use napi::bindgen_prelude::Uint8Array;
 use napi_derive::napi;
 use zeroize::Zeroizing;

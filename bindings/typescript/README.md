@@ -36,5 +36,5 @@ signing. Errors throw `ModulettoError`, whose `code` is one of `ErrorCode`;
 `verify` returns `false` for a signature that does not verify. `backend()`
 says which backend is in use.
 
-In a browser, if the bundler does not serve `moduletto_wasm_bg.wasm` next to
-the JavaScript, pass its URL or bytes: `await init(new URL("…/moduletto_wasm_bg.wasm", import.meta.url))`.
+In a browser, if the bundler does not serve `moduletto_bg.wasm` next to
+the JavaScript, pass its URL or bytes: `await init(new URL("…/moduletto_bg.wasm", import.meta.url))`.

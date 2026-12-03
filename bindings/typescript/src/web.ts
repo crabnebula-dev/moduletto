@@ -1,12 +1,12 @@
 /**
  * Browser and bundler entry point: WebAssembly only. Call `await init()`
  * once before anything else; pass the URL, Response or bytes of
- * `moduletto_wasm_bg.wasm` if the bundler does not serve it next to the
+ * `moduletto_bg.wasm` if the bundler does not serve it next to the
  * JavaScript.
  */
 
-import initWasm, * as wasm from "../wasm/web/moduletto_wasm.js";
-import type { InitInput } from "../wasm/web/moduletto_wasm.js";
+import initWasm, * as wasm from "../wasm/web/moduletto.js";
+import type { InitInput } from "../wasm/web/moduletto.js";
 import { setBackend, type Backend } from "./core.js";
 
 let ready: Promise<void> | undefined;

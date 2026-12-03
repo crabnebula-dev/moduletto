@@ -71,10 +71,13 @@ jobs:
       - name: Formatting and clippy of the binding crates
         run: |
           cargo fmt --all --check
-          cargo clippy --release -p moduletto-bindings -p moduletto-ffi -p moduletto-node --all-targets -- -D warnings
-          cargo clippy --release -p moduletto-wasm --target wasm32-unknown-unknown -- -D warnings
-      - name: Rust tests of the dispatch layer and the C ABI
-        run: cargo test --release -p moduletto-bindings -p moduletto-ffi
+          cargo clippy --release --features bindings --all-targets -- -D warnings
+          cargo clippy --release -p moduletto-ffi -p moduletto-node --all-targets -- -D warnings
+          cargo clippy --release --lib --features wasm --target wasm32-unknown-unknown -- -D warnings
+      - name: Rust tests of the dispatch layer (feature bindings) and the C ABI
+        run: |
+          cargo test --release --features bindings --lib bindings::
+          cargo test --release -p moduletto-ffi
       - name: C
         run: bindings/c/tests/run.sh
       - name: Python

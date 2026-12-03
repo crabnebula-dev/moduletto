@@ -1,5 +1,7 @@
-//! The safe API of moduletto, dispatched by parameter set, for the language
-//! bindings.
+//! The safe API, dispatched by parameter set, for the language bindings
+//! (`bindings/`): the C ABI, the Node.js addon, and the KEM and signature
+//! exports of the `wasm` feature. Behind the `bindings` feature and hidden
+//! from the documentation: applications should use `kem`, `dsa` and `slh`.
 //!
 //! Every function writes into caller-provided output slices of exactly the
 //! documented size and returns an [`Error`] otherwise, so the C ABI can pass
@@ -14,12 +16,12 @@
 //!
 //! Secrets that the core library returns by value (the ML-KEM decapsulation
 //! key and shared secret) are copied into the output and the local copy is
-//! wiped. Copies the compiler makes in this crate's own frames are not
+//! wiped. Copies the compiler makes in this module's own frames are not
 //! covered by the core library's stack scrub.
 
 #![forbid(unsafe_code)]
 
-use moduletto::{dsa, kem, slh};
+use crate::{dsa, kem, slh};
 use zeroize::{Zeroize, Zeroizing};
 
 /// The parameter sets, with the numeric ids every binding uses.

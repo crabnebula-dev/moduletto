@@ -23,7 +23,7 @@ function load(): Backend {
       }
     }
   }
-  return require("../wasm/node/moduletto_wasm.js") as Backend;
+  return require("../wasm/node/moduletto.js") as Backend;
 }
 
 setBackend(load());

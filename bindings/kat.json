@@ -1,5 +1,5 @@
 {
-  "description": "Known answers shared by the tests of every binding. KEM: SHA-256 of ek || dk from keygen_from_seed(seed), seed[i] = i. Signatures: SHA-256 of pk || sk || sig, with (pk, sk) from keygen_from_seed(seed), seed[i] = i, and sig the deterministic signature of the message 'moduletto' under the context 'kat'. The common crate's test seeded_outputs_are_the_core_librarys shows these outputs are the core library's own.",
+  "description": "Known answers shared by the tests of every binding. KEM: SHA-256 of ek || dk from keygen_from_seed(seed), seed[i] = i. Signatures: SHA-256 of pk || sk || sig, with (pk, sk) from keygen_from_seed(seed), seed[i] = i, and sig the deterministic signature of the message 'moduletto' under the context 'kat'. The Rust test bindings::tests::seeded_outputs_are_the_core_librarys shows these outputs are the core library's own.",
   "message": "moduletto",
   "context": "kat",
   "sha256": {

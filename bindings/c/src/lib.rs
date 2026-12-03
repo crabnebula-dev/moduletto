@@ -15,8 +15,8 @@
 //! * Every function is thread-safe and keeps no state.
 
 use core::slice;
-use moduletto_bindings as b;
-use moduletto_bindings::{Error, Set};
+use moduletto::bindings as b;
+use moduletto::bindings::{Error, Set};
 
 /// A raw input buffer.
 struct In(*const u8, usize);

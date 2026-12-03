@@ -1,7 +1,9 @@
-//! WebAssembly exports for the TypeScript package (`bindings/typescript`).
+//! KEM and signature exports for WebAssembly, used by the TypeScript
+//! package (`bindings/typescript`) and by any JavaScript that loads this
+//! crate's `wasm` build.
 //!
 //! Every function takes the numeric parameter-set id of
-//! `moduletto_bindings::Set`. Results that are several values come back
+//! `crate::bindings::Set`. Results that are several values come back
 //! concatenated in one `Uint8Array` (ek ‖ dk, ct ‖ ss, pk ‖ sk); the
 //! TypeScript wrapper splits them by the set's sizes. Errors are thrown as
 //! `Error("moduletto error <code>: <message>")` with the codes of the C ABI.
@@ -10,11 +12,9 @@
 //! into a fresh JavaScript `Uint8Array`, and wiped. The copy is the caller's
 //! to wipe (`fill(0)`); JavaScript gives no guarantee beyond that.
 
-#![forbid(unsafe_code)]
-
+use crate::bindings as b;
+use crate::bindings::{Error, Set};
 use js_sys::Uint8Array;
-use moduletto_bindings as b;
-use moduletto_bindings::{Error, Set};
 use wasm_bindgen::prelude::*;
 use zeroize::Zeroizing;
 

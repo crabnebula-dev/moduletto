@@ -9,7 +9,7 @@ import { test } from "node:test";
 
 const require = createRequire(import.meta.url);
 const nativePath = new URL("../native/moduletto.node", import.meta.url);
-const wasmPath = new URL("../wasm/node/moduletto_wasm.js", import.meta.url);
+const wasmPath = new URL("../wasm/node/moduletto.js", import.meta.url);
 const both = existsSync(nativePath) && existsSync(wasmPath);
 
 test("native and wasm agree", { skip: !both && "needs both backends built" }, () => {

@@ -1,7 +1,9 @@
 //! WebAssembly bindings for Moduletto
 //!
-//! This module provides JavaScript-friendly wrappers for modular arithmetic operations
-//! with the Kyber-512 modulus (3329).
+//! [`pq`] exports ML-KEM, ML-DSA and SLH-DSA (the safe API of the language
+//! bindings; `bindings/typescript` wraps it). The rest of this module is the
+//! arithmetic demo of `examples/wasm_demo`: JavaScript-friendly wrappers for
+//! modular arithmetic with the Kyber-512 modulus (3329).
 //!
 //! Inputs are reduced with [`ModN::ct_new`], which has no division: the demo
 //! is built with `opt-level = "z"`, where a `%` becomes a `rem_s` that the
@@ -10,6 +12,9 @@
 
 use crate::{ConstantTimeOps, KyberCoeff, ModN, NTTPoly, KYBER_N, KYBER_Q};
 use wasm_bindgen::prelude::*;
+
+/// ML-KEM, ML-DSA and SLH-DSA: the safe API of the language bindings.
+pub mod pq;
 
 // Type alias for Kyber-512 modulus
 type Mod3329 = ModN<3329>;
@@ -159,8 +164,8 @@ pub fn poly_ntt(coeffs: &[i32]) -> Result<Vec<i32>, JsValue> {
     }
 
     let mut poly = NTTPoly::zero();
-    for i in 0..KYBER_N {
-        poly.coeffs[i] = KyberCoeff::ct_new(coeffs[i] as i64);
+    for (c, &x) in poly.coeffs.iter_mut().zip(coeffs) {
+        *c = KyberCoeff::ct_new(x as i64);
     }
 
     let ntt_poly = poly.ct_ntt();
@@ -179,8 +184,8 @@ pub fn poly_intt(coeffs: &[i32]) -> Result<Vec<i32>, JsValue> {
     }
 
     let mut poly = NTTPoly::zero();
-    for i in 0..KYBER_N {
-        poly.coeffs[i] = KyberCoeff::ct_new(coeffs[i] as i64);
+    for (c, &x) in poly.coeffs.iter_mut().zip(coeffs) {
+        *c = KyberCoeff::ct_new(x as i64);
     }
 
     let intt_poly = poly.ct_intt();
