@@ -11,11 +11,13 @@ permissions:
 # proposes updates.
 jobs:
   test:
-    # x86-64 runs the scalar int16 path; macOS arm64 runs the NEON path.
+    # x86-64 runs the scalar int16 path; macOS arm64 and Linux arm64 run the
+    # NEON path. Linux arm64 also builds the DIT code for a generic ARMv8
+    # target, which did not assemble before 2026-12-03 (audits/README.md).
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,18 +55,19 @@ jobs:
     # check reads the emitted AArch64 assembly at opt-levels 1, 2, 3, s and
     # z: each closure's operation must run inside the interval, and no
     # function of the library may have an empty one (the 2026-12-03 external
-    # review, finding M01). Apple and Linux AArch64 code generation.
-    runs-on: macos-latest
+    # review, finding M01). Apple and Linux AArch64, each natively.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # stable
         with:
           toolchain: stable
-          targets: aarch64-unknown-linux-gnu
-      - name: DIT interval, aarch64-apple-darwin
+      - name: DIT interval in the emitted code
         run: python3 tests/dit_codegen/check.py
-      - name: DIT interval, aarch64-unknown-linux-gnu
-        run: python3 tests/dit_codegen/check.py --target aarch64-unknown-linux-gnu
 
   constant-time:
     # Two complementary checks of the secret-dependent paths; see

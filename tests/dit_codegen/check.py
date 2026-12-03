@@ -12,7 +12,9 @@ PSTATE.DIT is set, by reading the emitted AArch64 assembly.
 
     python3 tests/dit_codegen/check.py [--target aarch64-unknown-linux-gnu]
 
-Needs an AArch64 target installed; the host target by default.
+Runs on the host by default, which must be AArch64. With --target, the
+target's std and a linker for it are needed: the library is also a cdylib,
+which cargo links even as a dependency. CI runs it natively instead.
 """
 
 import argparse

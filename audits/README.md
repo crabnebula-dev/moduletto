@@ -935,7 +935,7 @@ five levels; with the change it passes. The library's own 21 intervals were
 non-empty before and after the change, consistent with the review's
 observation that the ML-KEM, ML-DSA and SLH-DSA entry points call
 out-of-line cores. A new CI job, `dit-codegen`, runs the check on macOS
-arm64 for `aarch64-apple-darwin` and `aarch64-unknown-linux-gnu`.
+arm64 and on Linux arm64 (`ubuntu-24.04-arm`), each natively.
 
 The emitted code is evidence for the toolchains and levels checked, not a
 guarantee for every compiler; the `with_dit` documentation now says so.
@@ -960,9 +960,10 @@ only on macOS, so it went unnoticed.
 **Change.** The instructions name the register by its encoding,
 `S3_3_C4_C2_5`, which every ARMv8 assembler accepts. Whether they run is
 still decided at run time by `dit::available`. Verified locally with
-`-C target-cpu=generic` (library build and `check.py`) and by the
-`dit-codegen` job for `aarch64-unknown-linux-gnu`, which now also guards
-the build on that target. On Apple M5 the DIT tests and the codegen check
+`-C target-cpu=generic` (library build and `check.py`). CI now runs the
+`test` job (formatting, clippy and every test) and the `dit-codegen` job
+natively on `ubuntu-24.04-arm` as well, so the build on aarch64 Linux is
+guarded from here on. On Apple M5 the DIT tests and the codegen check
 pass unchanged.
 
 ### L01. Low — the identity of the modulus 1
