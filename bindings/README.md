@@ -63,7 +63,7 @@ bindings/c/tests/run.sh                                        # C
 ```
 
 Each package has its own README. CI (`bindings` job) runs all of the above on
-Linux and macOS.
+Linux, and all but Go and PHP (which its macOS image lacks) on macOS arm64.
 
 ## Generated files
 

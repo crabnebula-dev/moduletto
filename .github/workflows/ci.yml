@@ -49,9 +49,11 @@ jobs:
 
   bindings:
     # The C ABI (bindings/c), the WebAssembly and Node.js addon crates, and
-    # the Go, Python, PHP and TypeScript packages over them. Go, PHP, Python
-    # and Node.js are the runner images' own; every package checks the same
-    # known answers (bindings/kat.json).
+    # the Go, Python, PHP and TypeScript packages over them, with the runner
+    # images' own toolchains. The macOS image has no Go or PHP, so those two
+    # run on Linux; macOS arm64 covers C, Python and TypeScript on the NEON
+    # and DIT paths. Every package checks the same known answers
+    # (bindings/kat.json).
     strategy:
       fail-fast: false
       matrix:
@@ -79,6 +81,7 @@ jobs:
         working-directory: bindings/python
         run: PYTHONPATH=src python3 -m unittest discover -s tests -v
       - name: Go
+        if: runner.os == 'Linux'
         working-directory: bindings/go
         run: |
           go version
@@ -86,6 +89,7 @@ jobs:
           go vet ./...
           go test -v ./...
       - name: PHP
+        if: runner.os == 'Linux'
         working-directory: bindings/php
         run: |
           php --version
