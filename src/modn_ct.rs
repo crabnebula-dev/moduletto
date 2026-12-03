@@ -11,12 +11,16 @@
 //! - the memory access pattern does not depend on the operand values,
 //! - every conditional is a masked select, never a branch.
 //!
-//! The Coq proofs in `proofs/` establish that these branchless formulas
-//! compute the right values. They say nothing about the timing of compiled
-//! code, which also depends on the target: 64-bit multiply is fixed-latency
-//! on every mainstream 64-bit core but not on some 32-bit microcontrollers.
-//! No machine-level timing verification (for example dudect or ctgrind) has
-//! been run.
+//! The Coq proofs in `proofs/` establish that hand-written integer models
+//! of some of these formulas compute the right values (the README maps
+//! claims to theorems); they are not proofs about this code and say nothing
+//! about timing. Timing depends on the target: branch-free code is not
+//! automatically constant-time. On AArch64, multiplies are operand-
+//! dependent unless `PSTATE.DIT` is set (measured on Apple M5; see
+//! [`crate::dit`], and wrap secret computations in [`crate::dit::with_dit`]),
+//! and some 32-bit microcontrollers have early-terminating multipliers. CI
+//! runs a dudect statistical test and a Valgrind (ctgrind-style) check on
+//! x86-64 Linux (README, Security); neither covers this module's every use.
 //!
 //! Side-channel resistance is supported by the [`subtle`] crate, which places an
 //! optimisation barrier on every `Choice` so the compiler cannot fold branchless

@@ -11,6 +11,7 @@ open.
 | 2026-10-10 (follow-up) | Claude Mythos 5.1 (Anthropic) | `aeaedd9` | Timing verification: 1 hardware finding (operand-dependent multiply latency on Apple M5 without DIT) | Remediated: DIT, stack scrub, dudect and Valgrind checks in CI, proofs in CI |
 | 2026-11-20 | Claude Mythos 5.2 (Anthropic) | `46754f2`, findings re-checked at `6c1ae92` | 1 medium, 3 low, 4 informational | Medium already fixed on `main` by `19a4d3a`; the three low findings remediated in `0970a00`; informational items open. Follow-up the same day: `src/dsa.rs`, `src/keccak.rs` and the `src/kem.rs` changes reviewed at `6c1ae92`, no finding above informational |
 | 2026-12-03 | Claude Opus 5.5 (Anthropic), after passes by Claude Fable 5.2 and Claude Mythos 5.2 | `db09eda` | No finding at medium or above; 2 informational, 7 observations | Both informational findings fixed (`db09eda` and the commit that adds this record); observations O1 to O3 remediated in `cef8bae`, O4 to O7 open. All reviewers are AI models from one developer: read the limitation in the record |
+| 2026-12-03 (external) | External reviewer, AI-assisted, with executed tests and differential comparison against OpenSSL 3.5.9 | `main` archive, matching `d60382f` | 1 medium, 5 low | All six accepted and remediated in the commit that adds this record; the review's wider recommendations (human review, ARM64 timing in CI) are partly open |
 
 ---
 
@@ -863,6 +864,194 @@ profile. Fixed in `8ac0b66`.
   is from the shape of the code.
 - Observations O4 to O7 above are open, as are informational findings 5
   to 8 of the 2026-11-20 review.
+
+---
+
+## 2026-12-03 (external) — Review of the `main` archive
+
+### Scope, and who reviewed
+
+An external review, sent to the operator as `REVIEW-2.md`, of
+`moduletto-main.zip` (SHA-256
+`09c14f58b6d97350a4919bc50f3f0a0a9c33a48570dd8e048adfbc3e843ec983`), crate
+version 0.1.0. GitHub's zip archives are not byte-stable, so the hash could
+not be reproduced here; the review's line references match `main` at
+`d60382f` (`src/` is unchanged since `c0096b4`).
+
+The reviewer describes it as an AI-assisted source review with executed
+tests and independent comparisons, not an independent human cryptographic
+audit. It ran the release, debug and `getrandom` suites (on rustc 1.95.0,
+macOS ARM64) and compared all seven parameter sets with OpenSSL 3.5.9:
+seeded keys, deterministic ciphertexts, shared secrets and signatures agree
+byte for byte, implicit rejection agrees, and each side verifies the other's
+hedged signatures (SLH-DSA keys were imported, not regenerated from seeds).
+It found no key-recovery attack, forgery, memory-safety defect in the
+library, or failing vector.
+
+All six findings were accepted by the operator and are remediated in the
+commit that adds this record, on branch `audit/2026-12-03-review-2`.
+
+### Findings
+
+| # | Severity | Where | Summary | Status |
+|---|---|---|---|---|
+| M01 | Medium | `src/dit.rs` | The compiler could move a closure's work outside `with_dit`'s interval: a pure multiply was emitted after DIT was restored | Fixed: optimisation barriers at both ends, and an assembly regression in CI |
+| L01 | Low | `src/modn.rs` | `ModN::<1>::one()` stored the non-canonical value 1 | Fixed: the identity is `1 % N` |
+| L02 | Low | `examples/hybrid_pq_aes.rs`, `Cargo.toml` | `aes-gcm`'s `zeroize` feature was off, so the AES key schedule and GHASH state were not wiped, despite the example's claim | Fixed: feature on, plaintext wiped too, claim narrowed |
+| L03 | Low | `README.md`, `COMPLIANCE.md`, `src/lib.rs`, `proofs/*.v`, `src/modn_ct.rs`, `src/ntt.rs` | Proof coverage overstated; stale "fixed-latency multiply" and "no timing checks" statements | Fixed: claim-to-theorem table, corrected headers and statements |
+| L04 | Low | `README.md`, `BENCHMARKS.md` | The LibOQS headline timed the standalone prototype in `examples/kyber_benchmark.rs`, not the library API | Fixed: committed `benches/api.rs`, headline relabelled |
+| L05 | Low | `examples/hybrid_pq_aes.rs`, `README.md` | The KEM/DEM example was presented as the TLS 1.3 / PQXDH pattern | Fixed: described as an unauthenticated KEM/DEM, with what TLS and PQXDH add |
+
+### M01. Medium — `with_dit` did not enclose the computation
+
+`with_dit_unchecked` wrote `PSTATE.DIT`, called the closure and wrote it
+back. Nothing tied a pure closure's arithmetic to that interval, and both
+writes were `nomem`, so the compiler was free to move it. The review showed
+`with_dit(|| x.wrapping_mul(y))` compiled (rustc 1.95, `opt-level=3`) to
+enable, restore, multiply. We reproduced the same order on rustc 1.98.1.
+
+**Change.** The closure, with what it captures, passes through an
+optimisation barrier right after the bit is set, and its result through
+another right before it is restored. The barrier is our own empty `asm!`
+that receives the value's address (`dit::imp::opaque`), not
+`core::hint::black_box`, whose documentation promises only best effort.
+The register write lost `nomem`, so loads and stores cannot cross it
+either. Side-effecting asm blocks stay in program order, so the closure's
+inputs exist only after the first write and its result exists before the
+second.
+
+**Regression.** `tests/dit_codegen` is a probe crate of eight small pure
+closures under `with_dit` and `with_dit_unchecked`: multiply, high
+multiply, divide, `ct_mul`, a `move` closure and one reading through a
+reference. `check.py` reads the emitted assembly at opt-levels 1, 2, 3, `s`
+and `z`. Each probe's operation must run inside the interval, either inline
+or in a function called from inside it (at `z` LLVM's machine outliner moves
+the multiply into an `OUTLINED_FUNCTION`). For the unchecked probes, which
+have no fallback path, it must not run anywhere else. The check also
+requires that no function of the library itself has an empty interval.
+
+Against the original `src/dit.rs` the check reports 16 failures across the
+five levels; with the change it passes. The library's own 21 intervals were
+non-empty before and after the change, consistent with the review's
+observation that the ML-KEM, ML-DSA and SLH-DSA entry points call
+out-of-line cores. A new CI job, `dit-codegen`, runs the check on macOS
+arm64 for `aarch64-apple-darwin` and `aarch64-unknown-linux-gnu`.
+
+The emitted code is evidence for the toolchains and levels checked, not a
+guarantee for every compiler; the `with_dit` documentation now says so.
+**Timing, after the change.** The dudect test (`examples/ct_dudect.rs`),
+which CI runs on x86-64 only, was run on Apple M5 (arm64) with this commit.
+All 14 gated benches stayed below the 4.5 threshold; the worst was
+`dsa_87_sign_key_a_vs_key_b`, at |t| = 3.08. The ungated hardware probe
+shows what is at stake on this core: a multiply chain on zero versus random
+operands gives t = −147.5 with DIT clear, and t = 1.93 under `with_dit`.
+
+### L01. Low — the identity of the modulus 1
+
+`VALID_MODULUS` admits N = 1, whose only canonical value is 0, but `one()`
+stored 1, and `is_one` and `pow(0)` followed it. `one()` is now `1 % N` and
+`is_one` compares with the same value. The modulus 1 stays valid: every
+safe constructor already reduced, and the cryptographic sets never use it.
+The new test `identities_are_canonical_at_the_smallest_moduli` covers
+N = 1, 2, 3, 3329 and 8380417. For every pair from a set of extreme inputs
+it checks that `new`, `ct_new`, the operators, the `ct_*` operations,
+`pow`, `inverse` and the identities give canonical values, and that
+`one() == new(1) == ct_new(1)`.
+
+### L02. Low — the example's cipher state was not wiped
+
+`aes-gcm = "0.11"` leaves its `zeroize` feature off, so the expanded AES
+key and the GHASH state stayed in memory after the cipher was dropped,
+while the example said "Secrets wiped on drop". The dev-dependency now
+enables `zeroize`. `cargo tree -e features` confirms it reaches `aes` and
+`ghash`. `hybrid_decrypt` also returns the plaintext in `Zeroizing`; a
+dev-only `zeroize/alloc` makes that possible, and the library's own
+`zeroize` remains without features. The example's text now lists what is
+wiped and says that compiler temporaries, the caller's plaintext, and
+register or stack residue are not covered.
+
+### L03. Low — proof coverage stated more broadly than proved
+
+The review is correct on each point. `NTT.v` listed a multiplication
+correspondence and a round trip it does not prove. `ConstantTime.v`
+defines `ct_is_zero_spec` but proves only supporting lemmas, not the shift
+formula. `ModularArithmetic.v` does not model constant-time negation or
+`ct_new`. No theorem connects any model to the Rust code.
+
+**Change.** The README's formal-verification section now opens by saying
+the proofs concern hand-written integer models. It states that the Rust
+code, the NEON (Montgomery) backend and compiled timing are not formally
+verified, and gives a table mapping each claim to its theorem and scope.
+The headers of `NTT.v`, `ConstantTime.v` and `ModularArithmetic.v` list
+what each file proves and what it does not; no theorem changed. The proof
+statements in `COMPLIANCE.md`, `src/lib.rs` and `BENCHMARKS.md` were
+corrected to match. Two stale timing statements were replaced:
+`src/modn_ct.rs` claimed multiplies are fixed-latency on every 64-bit core
+and that no timing checks had run, and `src/ntt.rs` repeated the first
+claim. Both now point to DIT and to the CI timing checks.
+
+### L04. Low — the performance headline was not the library's
+
+The README's table and its "~1.18x faster than LibOQS" timed
+`examples/kyber_benchmark.rs`, a standalone implementation without the
+library's input checks, DIT and wiping. `benches/api.rs` is a committed
+Criterion harness over the public API of all seven sets. On Apple M5 with
+rustc 1.98.1 and this commit, ML-KEM-512 measures 5.43 + 6.37 + 10.23 µs
+(keygen, encaps, decaps), about 22.0 µs per session. The README now leads
+with those figures, places the prototype table under its own heading, and
+says that no like-for-like comparison of the public API with LibOQS has
+been run. No new LibOQS measurement was made.
+
+### L05. Low — the encryption example's protocol claim
+
+The example and README called ML-KEM + AES-GCM "the pattern used in TLS 1.3
+and Signal's PQXDH". It is now described as an unauthenticated KEM/DEM. A
+valid tag authenticates neither the sender nor the recipient's key, and
+there is no classical contribution and no key schedule. The text names what
+hybrid TLS (RFC 10024) and PQXDH add, and the example's closing summary
+says the same.
+
+### Other points of the review
+
+- **Clippy on rustc 1.95.** `src/slh.rs` allows
+  `clippy::chunks_exact_to_as_chunks`, a lint older Clippy does not know.
+  CI uses current stable and the crate declares no minimum Rust version,
+  so this was left as is.
+- **Timing on ARM64.** The dudect and Valgrind jobs run on x86-64 Linux
+  only. The new `dit-codegen` job checks the AArch64 code paths around DIT
+  on macOS arm64; a dudect run on arm64 in CI is still open.
+- **Human review.** The review recommends an independent human
+  implementation and side-channel review before security-critical
+  production use. That remains open, as in the earlier records.
+- The other limits the review lists are already recorded above: the
+  ML-DSA timing claim conditioned on the loop count, the best-effort stack
+  scrub, the external-μ interface, and FIPS conformance not being module
+  validation. The review raised them as known limits, not as findings.
+
+### Verification record (remediation)
+
+On macOS arm64 (Apple M5), rustc 1.98.1:
+
+- `cargo test --release`: 118 passed; `cargo test`: 118 passed;
+  `cargo test --release --features getrandom`: 126 passed.
+- `cargo clippy --all-targets -D warnings`, with no features, with
+  `getrandom` and with `ct-bench`: clean. `cargo fmt --check`: clean.
+- no_std builds (`--no-default-features`, `--features alloc`), the
+  examples, and the `wasm` build for `wasm32-unknown-unknown`: build.
+- `python3 tests/dit_codegen/check.py`: passes (8 probes at 5 levels, 21
+  library intervals); 16 failures against the original `src/dit.rs`.
+- `cargo run --release --example hybrid_pq_aes`: round trip and tamper
+  checks pass.
+- `cargo run --release --features ct-bench --example ct_dudect` on Apple
+  M5: 15 benches, worst gated |t| = 3.08 (threshold 4.5).
+
+### Residual risks
+
+- The DIT guard is checked on the emitted code of the toolchains CI uses.
+  A future compiler could still reorder the code; the CI job is there to
+  catch that.
+- The review's wider recommendation stands: an independent human
+  cryptographic and side-channel review, including the category 5 code.
 
 ---
 

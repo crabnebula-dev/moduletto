@@ -1,11 +1,27 @@
-//! # Hybrid Post-Quantum Encryption: ML-KEM-512 + AES-256-GCM
+//! # Post-quantum KEM/DEM encryption: ML-KEM-512 + AES-256-GCM
 //!
-//! Demonstrates the standard post-quantum hybrid pattern, as used in TLS 1.3
-//! (ML-KEM + AES-GCM) and Signal's PQXDH:
+//! Public-key encryption to a recipient's ML-KEM key, in the KEM/DEM
+//! construction ("hybrid encryption" in that older sense, RFC 9954):
 //!
 //! 1. **ML-KEM-512** (`moduletto::kem::ml_kem_512`, FIPS 203) establishes a
-//!    256-bit shared secret.
+//!    256-bit shared secret, used directly as the AES key.
 //! 2. **AES-256-GCM** encrypts the plaintext under that secret.
+//!
+//! ## What this example is not
+//!
+//! It is **unauthenticated**: a valid GCM tag shows the ciphertext was made
+//! for the recipient's key and not altered, not who made it. Anyone holding
+//! `ek` can encapsulate a fresh secret and produce a valid ciphertext, and
+//! nothing here checks that `ek` is the recipient's. Nor is it a
+//! post-quantum/traditional hybrid: there is a single KEM, with no classical
+//! (ECDH) contribution to fall back on.
+//!
+//! TLS 1.3 and Signal's PQXDH share only the idea of a KEM feeding a
+//! symmetric cipher. Hybrid TLS key exchange (RFC 10024) combines ML-KEM with
+//! ECDHE inside an authenticated, transcript-bound key schedule; PQXDH
+//! combines elliptic-curve exchanges, a post-quantum KEM, signed prekeys and
+//! a KDF. Use a protocol like those, not this example, for messaging or
+//! transport.
 //!
 //! ```text
 //!   Alice (sender)                          Bob (receiver)
@@ -26,8 +42,15 @@
 //! Randomness comes from the operating system through the `Generate` trait
 //! of `aes-gcm` (backed by `getrandom`); with the crate's `getrandom` feature,
 //! `ml_kem_512::keygen()` and `ml_kem_512::encaps(&ek)` do the same without
-//! an extra dependency. Secrets are held in `Zeroizing` so they are wiped on
-//! drop.
+//! an extra dependency.
+//!
+//! Wiping: the seeds `d`, `z`, `m`, the decapsulation key, the shared
+//! secret and the decrypted plaintext are held in `Zeroizing`, and
+//! `aes-gcm`'s `zeroize` feature (enabled in Cargo.toml) wipes the expanded
+//! AES key schedule and GHASH state when the cipher is dropped. That covers
+//! the values this example owns, not every copy: temporaries the compiler
+//! makes, the plaintext the caller passes in, and register or stack
+//! residue are outside it.
 //!
 //! Run with:
 //!   cargo run --release --example hybrid_pq_aes
@@ -112,18 +135,19 @@ fn hybrid_encrypt(ek: &[u8], plaintext: &[u8]) -> Result<HybridCiphertext, Hybri
 /// A tampered KEM ciphertext does not produce an error from `decaps`: FIPS 203
 /// implicit rejection returns a pseudorandom key instead, and the AES-GCM tag
 /// check then fails. That is the intended way such tampering surfaces.
-fn hybrid_decrypt(kp: &KeyPair, ct: &HybridCiphertext) -> Result<Vec<u8>, HybridError> {
+fn hybrid_decrypt(kp: &KeyPair, ct: &HybridCiphertext) -> Result<Zeroizing<Vec<u8>>, HybridError> {
     let shared_secret = Zeroizing::new(ml_kem_512::decaps(&*kp.dk, &ct.kem_ct)?);
     let cipher = Aes256Gcm::new_from_slice(&*shared_secret).expect("32-byte key");
     cipher
         .decrypt((&ct.nonce).into(), ct.aes_ct.as_ref())
+        .map(Zeroizing::new)
         .map_err(|_| HybridError::Authentication)
 }
 
 fn main() {
     let sep = "=".repeat(70);
     println!("{sep}");
-    println!("  HYBRID POST-QUANTUM ENCRYPTION: ML-KEM-512 + AES-256-GCM");
+    println!("  POST-QUANTUM KEM/DEM ENCRYPTION: ML-KEM-512 + AES-256-GCM");
     println!("{sep}\n");
 
     println!("1. Generating ML-KEM-512 keypair...");
@@ -169,7 +193,7 @@ fn main() {
         let start = std::time::Instant::now();
         let plaintext = hybrid_decrypt(&kp, &ct).expect("decrypt");
         let dec_time = start.elapsed();
-        assert_eq!(plaintext, msg.as_bytes(), "roundtrip failed");
+        assert_eq!(&plaintext[..], msg.as_bytes(), "roundtrip failed");
         println!(
             "     Decrypt time: {:.1} us",
             dec_time.as_nanos() as f64 / 1000.0
@@ -212,7 +236,9 @@ fn main() {
     println!("  - Symmetric cipher: AES-256-GCM (NIST SP 800-38D)");
     println!("  - Randomness: OS CSPRNG for d, z, m and the GCM nonce");
     println!("  - KEM overhead: {} bytes per message", CT_BYTES);
-    println!("  - Authentication: AES-GCM 128-bit tag + ML-KEM implicit rejection");
-    println!("  - Secrets wiped on drop (zeroize)");
+    println!("  - Integrity: AES-GCM 128-bit tag + ML-KEM implicit rejection");
+    println!("  - No sender authentication: anyone with ek can make a valid ciphertext");
+    println!("  - Not a PQ/traditional hybrid, and not TLS or PQXDH (see the header)");
+    println!("  - Seeds, dk, shared secret, plaintext and AES/GHASH state wiped on drop");
     println!("{sep}");
 }

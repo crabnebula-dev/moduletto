@@ -1,9 +1,15 @@
 (** * Moduletto: Modular Arithmetic Correctness Proofs
 
-    Formal verification that the branchless modular arithmetic operations
-    used in Moduletto's constant-time implementation are correct.
+    Functional properties of hand-written models (over Z) of the modular
+    arithmetic in src/modn.rs and src/modn_ct.rs.
 
-    These proofs correspond to the Rust code in src/modn.rs and src/modn_ct.rs.
+    Proved here: the branchless (mask-select) addition and subtraction equal
+    the branching versions and are correct mod N with results in [0, N);
+    variable-time negation and the multiplication model stay in range; and
+    basic algebraic identities.
+
+    Not modelled: constant-time negation (ct_neg), the arbitrary-i64
+    reduction of ct_new, and the Rust code itself (no refinement proof).
 *)
 
 From Stdlib Require Import ZArith.

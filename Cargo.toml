@@ -38,7 +38,12 @@ libm = { version = "0.2", optional = true }
 # rayon -> rayon-core -> crossbeam-deque -> crossbeam-epoch from the tree.
 criterion = { version = "0.8", default-features = false, features = ["plotters", "cargo_bench_support"] }
 sha3 = { version = "0.10", features = ["asm"] }
-aes-gcm = "0.11"
+# `zeroize` wipes the expanded AES key schedule and the GHASH state on drop
+# (examples/hybrid_pq_aes.rs); it is not among aes-gcm's default features.
+aes-gcm = { version = "0.11", features = ["zeroize"] }
+# `Zeroizing<Vec<u8>>` for the decrypted plaintext of that example; examples
+# and tests only (the library's own zeroize stays without alloc).
+zeroize = { version = "1.8", features = ["alloc"] }
 dudect-bencher = "0.7"
 # The crate itself with `hazmat`, so that the known-answer tests can reach
 # the internal interfaces without the feature being on for library users.
@@ -114,6 +119,11 @@ required-features = ["std", "valgrind-ct"]
 
 [[bench]]
 name = "moduletto_bench"
+harness = false
+
+# Full-operation latency of the public KEM and signature API (benches/api.rs)
+[[bench]]
+name = "api"
 harness = false
 
 # Enable all features for docs.rs

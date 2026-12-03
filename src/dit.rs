@@ -36,9 +36,31 @@ mod imp {
 
     /// # Safety
     /// As for [`read`].
+    ///
+    /// Not `nomem`: the write is also a compiler memory barrier, so loads and
+    /// stores of the protected computation cannot move across it.
     #[inline(always)]
     pub unsafe fn write(v: u64) {
-        core::arch::asm!("msr DIT, {0}", in(reg) v, options(nomem, nostack, preserves_flags));
+        core::arch::asm!("msr DIT, {0}", in(reg) v, options(nostack, preserves_flags));
+    }
+
+    /// Hide `x` from the optimiser at this point in the program: the empty
+    /// asm receives its address and may, as far as the compiler knows, read
+    /// and rewrite it. A value that passes through here after the DIT write
+    /// cannot be computed before it, and one that passes through before the
+    /// restoring write must be fully computed by then. Both asm blocks have
+    /// side effects, so the compiler keeps them in program order.
+    #[inline(always)]
+    pub fn opaque<T>(mut x: T) -> T {
+        // SAFETY: an empty instruction string; it reads and writes nothing.
+        unsafe {
+            core::arch::asm!(
+                "/* {0} */",
+                in(reg) core::ptr::addr_of_mut!(x),
+                options(nostack, preserves_flags)
+            );
+        }
+        x
     }
 }
 
@@ -73,6 +95,13 @@ pub fn available() -> bool {
 /// A plain call to `f` when the core has no FEAT_DIT, when it cannot be
 /// detected (no `std`), or off AArch64. If `f` panics the bit stays set,
 /// which is harmless.
+///
+/// The closure, what it captures and its result pass through optimisation
+/// barriers on both sides of the interval, so the compiler cannot move `f`'s
+/// work before the bit is set or after it is restored. `tests/dit_codegen`
+/// checks the emitted code for small pure closures at every optimisation
+/// level, on the toolchains CI uses; that is evidence for those builds, not
+/// a guarantee for every compiler.
 #[inline]
 pub fn with_dit<R>(f: impl FnOnce() -> R) -> R {
     #[cfg(all(target_arch = "aarch64", feature = "std"))]
@@ -93,7 +122,14 @@ pub fn with_dit<R>(f: impl FnOnce() -> R) -> R {
 pub unsafe fn with_dit_unchecked<R>(f: impl FnOnce() -> R) -> R {
     let prev = imp::read();
     imp::write(prev | imp::BIT);
-    let r = f();
+    // The closure (with everything it captures) and its result pass through
+    // opaque barriers on both sides of the protected interval. Without them
+    // the compiler may compute a pure closure before the first write or after
+    // the second, even with both writes in place (the 2026-12-03 external
+    // review, finding M01, showed a multiply moved past the restore).
+    // tests/dit_codegen checks the emitted code.
+    let f = imp::opaque(f);
+    let r = imp::opaque(f());
     imp::write(prev);
     r
 }
