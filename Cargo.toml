@@ -40,6 +40,9 @@ criterion = { version = "0.8", default-features = false, features = ["plotters",
 sha3 = { version = "0.10", features = ["asm"] }
 aes-gcm = "0.11"
 dudect-bencher = "0.7"
+# The crate itself with `hazmat`, so that the known-answer tests can reach
+# the internal interfaces without the feature being on for library users.
+moduletto = { path = ".", features = ["hazmat"] }
 
 [features]
 default = ["std"]
@@ -55,6 +58,13 @@ valgrind-ct = ["std"]
 # Exposes the public signing-loop count for the dudect timing test
 # (`examples/ct_dudect.rs`). Not for production.
 ct-bench = ["std"]
+# Exposes `sign_internal` and `verify_internal` of `dsa` and `slh`, which
+# take the formatted message M' as given (FIPS 204 Algorithms 7 and 8,
+# FIPS 205 Algorithms 19 and 20). Both standards expect these to be exposed
+# for testing only: with them, a caller can sign or verify an M' that is not
+# the pure encoding of its message, such as a pre-hash one. Needed by the
+# known-answer tests and fuzz targets; off by default.
+hazmat = ["std"]
 
 [profile.dev]
 panic = "abort"

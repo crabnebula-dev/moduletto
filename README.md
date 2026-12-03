@@ -52,7 +52,9 @@ assert!(ml_dsa_65::verify(&pk, b"message", b"context", &sig));  // Algorithm 3
 ```
 
 The context string may be at most 255 bytes. `sign_internal` and
-`verify_internal` take the formatted message M′ (Algorithms 7 and 8).
+`verify_internal` take the formatted message M′ (Algorithms 7 and 8). They
+need the `hazmat` feature: FIPS 204 expects them to be exposed for testing
+only.
 `external_mu`, `sign_mu` and `verify_mu` support a message representative μ
 computed elsewhere. HashML-DSA (the pre-hash variant, Algorithms 4 and 5) is
 out of scope and not provided.
@@ -91,7 +93,7 @@ assert!(slh_dsa_shake_256f::verify(&pk, b"message", b"context", &sig));         
 
 `sign` returns a `Vec<u8>`; `sign_into` writes into an array you own.
 `sign_internal` and `verify_internal` take the formatted message M′
-(Algorithms 19 and 20). The SHA2 parameter sets and HashSLH-DSA (the
+(Algorithms 19 and 20) and need the `hazmat` feature, as for ML-DSA. The SHA2 parameter sets and HashSLH-DSA (the
 pre-hash variant) are not provided. The timings are single runs of the
 scalar Keccak, one hash at a time; the two-lane FEAT_SHA3 Keccak that ML-KEM
 and ML-DSA use for sampling is not used here yet.
@@ -391,6 +393,7 @@ cargo run --release --features ct-bench --example ct_dudect
 | `getrandom` | `kem::*::keygen()` and `encaps(ek)`, `dsa::*::keygen()`, `keygen_into` and `sign_hedged()`, `slh::*::keygen()` and `sign_hedged()`, backed by the OS CSPRNG |
 | `valgrind-ct` | Valgrind memcheck hooks for `examples/valgrind_ct.rs` (x86-64 Linux); not for production builds |
 | `ct-bench` | Exposes the public ML-DSA signing-loop count to `examples/ct_dudect.rs`. Not for production |
+| `hazmat` | `sign_internal` and `verify_internal` of `dsa` and `slh`, which take the formatted message M′ as given. FIPS 204 and FIPS 205 expect these to be exposed for testing only; the known-answer tests and fuzz targets use them |
 
 ```toml
 # Default (std)
