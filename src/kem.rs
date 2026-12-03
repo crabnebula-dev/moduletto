@@ -1035,14 +1035,18 @@ fn cbd_eta3_i16(buf: &[u8; 192]) -> Poly16 {
 fn prf_cbd3_i16(sigma: &[u8; 32], nonce: u8) -> Poly16 {
     let mut buf = [0u8; 192];
     shake256(&[sigma.as_slice(), &[nonce]], &mut buf);
-    cbd_eta3_i16(&buf)
+    let p = cbd_eta3_i16(&buf);
+    buf.zeroize();
+    p
 }
 
 /// PRF + CBD with eta = 2 (ML-KEM-512 eta2: used for e1, e2 in Encaps).
 fn prf_cbd_i16(sigma: &[u8; 32], nonce: u8) -> Poly16 {
     let mut buf = [0u8; 128];
     shake256(&[sigma.as_slice(), &[nonce]], &mut buf);
-    cbd_eta2_i16(&buf)
+    let p = cbd_eta2_i16(&buf);
+    buf.zeroize();
+    p
 }
 
 /// Sample two noise polynomials at once through the two-lane SHA3 sponge.
@@ -1072,7 +1076,15 @@ fn prf_cbd_pair_i16(sigma: &[u8; 32], n0: u8, n1: u8) -> (Poly16, Poly16) {
     let mut c1 = [0u8; 128];
     c0.copy_from_slice(&b0[..128]);
     c1.copy_from_slice(&b1[..128]);
-    (cbd_eta2_i16(&c0), cbd_eta2_i16(&c1))
+    let out = (cbd_eta2_i16(&c0), cbd_eta2_i16(&c1));
+    // The PRF inputs hold the seed σ; the outputs are the noise bytes.
+    m0.zeroize();
+    m1.zeroize();
+    b0.zeroize();
+    b1.zeroize();
+    c0.zeroize();
+    c1.zeroize();
+    out
 }
 
 #[cfg(not(target_arch = "aarch64"))]
@@ -1107,7 +1119,15 @@ fn prf_cbd3_pair_i16(sigma: &[u8; 32], n0: u8, n1: u8) -> (Poly16, Poly16) {
     let mut c1 = [0u8; 192];
     c0.copy_from_slice(&b0[..192]);
     c1.copy_from_slice(&b1[..192]);
-    (cbd_eta3_i16(&c0), cbd_eta3_i16(&c1))
+    let out = (cbd_eta3_i16(&c0), cbd_eta3_i16(&c1));
+    // The PRF inputs hold the seed σ; the outputs are the noise bytes.
+    m0.zeroize();
+    m1.zeroize();
+    b0.zeroize();
+    b1.zeroize();
+    c0.zeroize();
+    c1.zeroize();
+    out
 }
 
 #[cfg(not(target_arch = "aarch64"))]
@@ -1503,7 +1523,7 @@ fn decaps<const K: usize>(sk: &SecretKey16<K>, ct: &Ciphertext16<K>) -> [u8; 32]
     let mut m_prime = msg_decode_i16(&w);
     w.zeroize();
     su_hat.zeroize();
-    let (ct_prime, mut ss_prime) = encaps(&sk.pk, &m_prime);
+    let (mut ct_prime, mut ss_prime) = encaps(&sk.pk, &m_prime);
     m_prime.zeroize();
 
     // FIPS 203 Alg. 18 (ML-KEM.Decaps_internal), the implicit-rejection step:
@@ -1534,6 +1554,10 @@ fn decaps<const K: usize>(sk: &SecretKey16<K>, ct: &Ciphertext16<K>) -> [u8; 32]
     }
     ss_prime.zeroize();
     ss_reject.zeroize();
+    // The re-encryption is a function of m′, which is secret when c was
+    // tampered with.
+    ct_prime.u_enc.zeroize();
+    ct_prime.v_enc.zeroize();
     ss
 }
 

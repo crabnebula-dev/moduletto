@@ -576,6 +576,7 @@ dependencies = [
  "dudect-bencher",
  "getrandom",
  "libm",
+ "moduletto",
  "sha3",
  "subtle",
  "wasm-bindgen",

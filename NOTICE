@@ -124,8 +124,9 @@ systems (Claude Mythos 5.1, Claude Opus 5.5 and Claude Fable 5.2,
 Anthropic) operating under the direction and review of the maintainer. The
 ML-DSA implementation (src/dsa.rs) was written this way; audits/README.md
 records its review of 2026-11-20. ML-KEM-1024, ML-DSA-87 and the SLH-DSA
-implementation (src/slh.rs) were written this way on 2026-12-03 and have not
-yet had a security review.
+implementation (src/slh.rs) were written this way on 2026-12-03;
+audits/README.md records their review of the same day, in three passes by
+AI models.
 Commits carry a Co-Authored-By trailer where that applies. An AI-assisted
 security review and its remediation are recorded in audits/README.md with
 the reviewed commit and timestamps. That review is not a substitute for

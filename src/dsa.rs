@@ -30,7 +30,9 @@
 //!   (Algorithms 2 and 3). They take a context string of at most 255 bytes
 //!   and form `M' = 0 ‖ |ctx| ‖ ctx ‖ M`.
 //! * `sign_internal` and `verify_internal` are `ML-DSA.Sign_internal` and
-//!   `ML-DSA.Verify_internal` (Algorithms 7 and 8). They take `M'` as given.
+//!   `ML-DSA.Verify_internal` (Algorithms 7 and 8). They take `M'` as given
+//!   and need the `hazmat` feature: FIPS 204 expects them to be exposed for
+//!   testing only.
 //! * `sign_mu` and `verify_mu` take the 64-byte message representative μ
 //!   computed elsewhere (Algorithm 7 line 6, Algorithm 8 line 7).
 //!   [`ml_dsa_65::external_mu`] computes μ for the pure interface.
@@ -384,6 +386,12 @@ macro_rules! parameter_set {
             ///
             /// `m_prime` is the formatted message M'; no context string is added.
             /// Fails with [`DsaError::Length`] if `sk` is not [`SK_BYTES`] long.
+            ///
+            /// Requires the `hazmat` feature. FIPS 204 section 3.4 expects this
+            /// interface to be exposed for testing only: whoever controls M′
+            /// can have the key sign a message that is not the pure encoding
+            /// of anything, for example a HashML-DSA one.
+            #[cfg(feature = "hazmat")]
             pub fn sign_internal(
                 sk: &[u8],
                 m_prime: &[u8],
@@ -451,6 +459,12 @@ macro_rules! parameter_set {
 
             /// FIPS 204 `ML-DSA.Verify_internal(pk, M', σ)` (Algorithm 8).
             /// Returns `false` for a wrong-length `pk` or `sig`.
+            ///
+            /// Requires the `hazmat` feature. FIPS 204 section 3.4 expects this
+            /// interface to be exposed for testing only: whoever controls M′
+            /// can have a signature accepted for a message that is not the
+            /// pure encoding of anything, for example a HashML-DSA one.
+            #[cfg(feature = "hazmat")]
             pub fn verify_internal(pk: &[u8], m_prime: &[u8], sig: &[u8]) -> bool {
                 super::verify_entry::<P, K, L>(pk, &[m_prime], None, sig)
             }

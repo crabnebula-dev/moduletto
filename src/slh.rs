@@ -35,7 +35,9 @@
 //!   and 24). They take a context string of at most 255 bytes and form
 //!   `M' = 0 ‖ |ctx| ‖ ctx ‖ M`.
 //! * `sign_internal` and `verify_internal` are `slh_sign_internal` and
-//!   `slh_verify_internal` (Algorithms 19 and 20). They take `M'` as given.
+//!   `slh_verify_internal` (Algorithms 19 and 20). They take `M'` as given
+//!   and need the `hazmat` feature: FIPS 205 expects them to be exposed for
+//!   testing only.
 //!
 //! Signing takes `addrnd` from the caller: `Some` of 32 bytes from a CSPRNG
 //! for the default hedged variant, or `None` for the deterministic variant,
@@ -64,8 +66,8 @@
 //! it yourself when you are done.
 //!
 //! The dudect and Valgrind harnesses (`examples/ct_dudect.rs`,
-//! `examples/valgrind_ct.rs`) do not cover this module, and the security
-//! review recorded in `audits/README.md` predates it.
+//! `examples/valgrind_ct.rs`) do not cover this module. `audits/README.md`
+//! records its review of 2026-12-03, by AI models only.
 //!
 //! SLH-DSA is stateless: unlike LMS or XMSS there is no signature counter
 //! to keep. FIPS 205 bounds one key at 2⁶⁴ signatures.
@@ -304,6 +306,12 @@ macro_rules! parameter_set {
             /// `m_prime` is the formatted message M'; no context string is
             /// added. Fails with [`SlhError::Length`] if `sk` is not
             /// [`SK_BYTES`] long.
+            ///
+            /// Requires the `hazmat` feature. FIPS 205 section 9.2 expects this
+            /// interface to be exposed for testing only: whoever controls M′
+            /// can have the key sign a message that is not the pure encoding
+            /// of anything, for example a HashSLH-DSA one.
+            #[cfg(feature = "hazmat")]
             pub fn sign_internal(
                 sk: &[u8],
                 m_prime: &[u8],
@@ -329,6 +337,12 @@ macro_rules! parameter_set {
 
             /// FIPS 205 `slh_verify_internal(M, SIG, PK)` (Algorithm 20).
             /// Returns `false` for a wrong-length `pk` or `sig`.
+            ///
+            /// Requires the `hazmat` feature. FIPS 205 section 9.2 expects this
+            /// interface to be exposed for testing only: whoever controls M′
+            /// can have a signature accepted for a message that is not the
+            /// pure encoding of anything, for example a HashSLH-DSA one.
+            #[cfg(feature = "hazmat")]
             pub fn verify_internal(pk: &[u8], m_prime: &[u8], sig: &[u8]) -> bool {
                 super::verify::<P>(pk, &[m_prime], sig)
             }
@@ -498,6 +512,8 @@ fn wots_pk_gen(sk_seed: &[u8], pk_seed: &[u8], adrs: &Adrs, pk: &mut [u8]) {
     pk_adrs.set_type_and_clear(WOTS_PK);
     pk_adrs.copy_keypair(adrs);
     thash(pk_seed, &pk_adrs, &tmp, pk);
+    // The chain ends are public, but each chunk held its secret start first.
+    tmp.zeroize();
 }
 
 /// FIPS 205 Algorithm 7 (wots_sign) of the n-byte message `m` into `sig`
