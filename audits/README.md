@@ -10,7 +10,7 @@ open.
 | 2026-10-10 | Claude Mythos 5.1 (Anthropic) | `7440768` | 1 critical, 3 medium, 4 low, 5 informational | All remediated in the commit that adds this file |
 | 2026-10-10 (follow-up) | Claude Mythos 5.1 (Anthropic) | `aeaedd9` | Timing verification: 1 hardware finding (operand-dependent multiply latency on Apple M5 without DIT) | Remediated: DIT, stack scrub, dudect and Valgrind checks in CI, proofs in CI |
 | 2026-11-20 | Claude Mythos 5.2 (Anthropic) | `46754f2`, findings re-checked at `6c1ae92` | 1 medium, 3 low, 4 informational | Medium already fixed on `main` by `19a4d3a`; the three low findings remediated in `0970a00`; informational items open. Follow-up the same day: `src/dsa.rs`, `src/keccak.rs` and the `src/kem.rs` changes reviewed at `6c1ae92`, no finding above informational |
-| 2026-12-03 | Claude Opus 5.5 (Anthropic), after passes by Claude Fable 5.2 and Claude Mythos 5.2 | `db09eda` | No finding at medium or above; 2 informational, 6 observations | Both informational findings fixed (`db09eda` and the commit that adds this record); observations open. All reviewers are AI models from one developer: read the limitation in the record |
+| 2026-12-03 | Claude Opus 5.5 (Anthropic), after passes by Claude Fable 5.2 and Claude Mythos 5.2 | `db09eda` | No finding at medium or above; 2 informational, 7 observations | Both informational findings fixed (`db09eda` and the commit that adds this record); observations O1 to O3 remediated in `cef8bae`, O4 to O7 open. All reviewers are AI models from one developer: read the limitation in the record |
 
 ---
 
@@ -744,45 +744,68 @@ The module documentation said that the security review recorded in
 true. It now points here and repeats the limitation. Found in the second
 pass.
 
-### Observations (no change made)
+### Observations
 
-From the final review (Claude Opus 5.5):
+Seven observations, none a vulnerability. At the operator's request, three
+were remediated in `cef8bae` before this record was published; four are
+open.
 
-- **`sign_internal` and `verify_internal` of SLH-DSA are public.** FIPS 205
-  section 9.2 expects them to be exposed only for testing. A key holder
-  who passes untrusted bytes to `sign_internal` can be led to sign an M′
-  that other libraries accept as a HashSLH-DSA signature
-  (`0x01 ‖ |ctx| ‖ ctx ‖ OID ‖ PH(M)`). Only the key holder can do this,
-  `crate::dsa` exposes its internal interfaces the same way, and the
-  documentation says M′ is used as given. If wanted, both could be moved
-  behind a feature or hidden.
-- **Some ML-KEM buffers are left to the stack scrub.** The PRF and CBD byte
-  buffers and the re-encrypted ciphertext in decapsulation are not zeroized
-  explicitly. They lie below the scrubbed region, and
-  `tests/stack_scrub.rs` passes for ML-KEM-1024 in both profiles. The
-  80 KiB scrub for ML-KEM-1024 can matter on threads with small stacks.
-- **ML-DSA: the pattern of rejected bytes in SampleInBall and
-  RejBoundedPoly** in a rejected signing iteration says a little about
-  that iteration's c̃. The pq-crystals reference does the same and the
-  module documentation says so; no way to exploit it was found.
+| # | Observation | Status |
+|---|---|---|
+| O1 | Internal signing interfaces are public | Remediated in `cef8bae` |
+| O2 | ML-KEM sampling buffers and the re-encrypted ciphertext left to the stack scrub | Remediated in `cef8bae` |
+| O3 | SLH-DSA WOTS+ chain buffer in `wots_pk_gen` not wiped | Remediated in `cef8bae` |
+| O4 | ML-KEM-1024's 80 KiB stack scrub | Open |
+| O5 | ML-DSA rejected-iteration byte pattern | Open, as designed |
+| O6 | ML-DSA secret-key decoding does not range-check s₁ and s₂ | Open, as FIPS 204 allows |
+| O7 | Scrub coverage is measured, not proved | Open |
 
-From the earlier passes:
+- **O1, from the final review.** `sign_internal` and `verify_internal` of
+  SLH-DSA were public, and those of ML-DSA too. FIPS 205 section 9.2 and
+  FIPS 204 section 3.4 expect them to be exposed for testing only. A key
+  holder who passes untrusted bytes to `sign_internal` can be led to sign
+  an M′ that other libraries accept as a pre-hash signature (for SLH-DSA,
+  `0x01 ‖ |ctx| ‖ ctx ‖ OID ‖ PH(M)`). **Remediated:** the four functions
+  now need the `hazmat` feature, off by default. The known-answer tests
+  reach them through a dev-dependency of the crate on itself with
+  `hazmat`, and the fuzz crate enables it. A downstream crate was built to
+  check: without the feature the four functions are not found, with it
+  they sign and verify. `keygen_internal` and the external-μ interfaces of
+  ML-DSA stay public; FIPS 204 provides for computing μ outside the
+  signing module.
+- **O2, from the final review.** The PRF output buffers of the ML-KEM CBD
+  samplers, the inputs of the two-lane sampler (which hold the seed σ) and
+  the re-encrypted ciphertext in decapsulation (a function of m′) were not
+  zeroized; they lay below the scrubbed region. **Remediated:** all are
+  zeroized explicitly.
+- **O3, from the earlier passes.** In `wots_pk_gen` each chunk of the chain
+  buffer holds a secret chain start before the chain overwrites it with
+  the public end. **Remediated:** the buffer is zeroized after use. In
+  `wots_sign` the chain starts are computed in the output buffer and
+  overwritten in place; during `sign_into` the caller's array briefly holds
+  them, but nothing can read it while the exclusive borrow lasts, and
+  signing has no error path that returns with it half written.
+- **O4, from the final review.** The 80 KiB scrub for ML-KEM-1024 can
+  matter on threads with small stacks.
+- **O5, from the final review.** In a rejected ML-DSA signing iteration,
+  the pattern of rejected bytes in SampleInBall and RejBoundedPoly says a
+  little about that iteration's c̃. The pq-crystals reference does the
+  same and the module documentation says so; no way to exploit it was
+  found.
+- **O6, from the earlier passes.** For η = 2 the 3-bit fields of a
+  malformed secret key can decode to coefficients in [−5, 2]. FIPS 204
+  does not require a check, and such a key only yields signatures that do
+  not verify. The same holds for η = 4 and was true before the rewrite.
+- **O7, from the earlier passes.** That the scrub reaches the deepest frame
+  for every set rests on `tests/stack_scrub.rs`, which asserts it in both
+  profiles.
 
-- **ML-DSA secret-key decoding does not range-check s1 and s2.** For η = 2
-  the 3-bit fields can decode to coefficients in [−5, 2]. FIPS 204 does not
-  require a check, and such a key only yields signatures that do not
-  verify. The same holds for η = 4 and was true before the rewrite.
-- **WOTS+ chain starts in SLH-DSA are not zeroized explicitly.** In
-  `wots_pk_gen` and `wots_sign` they sit in stack arrays that the chain
-  overwrites in place, so the final contents are public; the stack scrub
-  covers the rest. `wots_sign` computes them directly in the output
-  buffer, so during `sign_into` the caller's array briefly holds chain
-  starts that the finished signature does not publish. Nothing can read
-  the array while the exclusive borrow lasts, and signing has no error
-  path that returns with it half written.
-- **Scrub coverage is measured, not proved.** That the scrub reaches the
-  deepest frame for every set rests on `tests/stack_scrub.rs`, which
-  asserts it in both profiles.
+**Verification of the remediation (`cef8bae`).** `cargo test` in release,
+in debug and with `getrandom` (the same test counts as before, including
+`tests/stack_scrub.rs` for every set in both profiles); clippy with
+`-D warnings` on the default, `getrandom`, `ct-bench`, `valgrind-ct` and
+`hazmat` feature sets; `cargo fmt --check`; both no_std builds; the fuzz
+targets build with `hazmat`.
 
 ### A defect in reviewed code, found while writing the additions
 
@@ -838,8 +861,8 @@ profile. Fixed in `8ac0b66`.
   so for `src/slh.rs`, which is entirely new.
 - SLH-DSA has no timing measurement. The argument that it is constant-time
   is from the shape of the code.
-- The observations above are open, as are informational findings 5 to 8 of
-  the 2026-11-20 review.
+- Observations O4 to O7 above are open, as are informational findings 5
+  to 8 of the 2026-11-20 review.
 
 ---
 
@@ -919,10 +942,13 @@ directory.
 │  Audit sealed     2026-12-03T05:03:53Z                      │
 │  Elapsed          30 minutes, three passes and the record   │
 │  Findings         none at medium or above;                  │
-│                   2 informational, 6 observations           │
+│                   2 informational, 7 observations           │
 │  Remediation      both informational findings: commit       │
 │                   db09eda and the commit adding this record │
-│  Open             the 6 observations                        │
+│  Follow-up        observations O1 to O3, at the operator's  │
+│                   request: commit cef8bae                   │
+│  Follow-up sealed 2026-12-03T05:21:48Z                      │
+│  Open             observations O4 to O7                     │
 │                                                             │
 │  Limitation       AI review only; the first two passes      │
 │                   share the author's model. Not an          │
@@ -932,5 +958,7 @@ directory.
 
 Operator: Daniel Thompson-Yvetot (CrabNebula Ltd), who asked for the
 category 5 parameter sets, for the review, for the passes by Mythos and by
-Opus, and for this record. The start times are when each pass began; the
-seal time is when this record was written.
+Opus, for this record, and for observations O1 to O3 to be remediated
+before it was published. The start times are when each pass began; the
+seal time is when the record was first written, and the follow-up seal
+when the remediation was added to it.
