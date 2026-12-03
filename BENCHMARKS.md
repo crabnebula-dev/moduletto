@@ -62,6 +62,36 @@ SLH-DSA computes one SHAKE256 at a time with the scalar Keccak. It does not
 yet use the two-lane FEAT_SHA3 Keccak that ML-KEM and ML-DSA use for
 sampling.
 
+
+## Prepared keys in WebAssembly (2026-12-03)
+
+The byte-slice entry points decode the key and expand the matrix Â from ρ on
+every call. `ml_kem_*::{EncapsulationKey, DecapsulationKey}` and
+`ml_dsa_*::{SigningKey, VerifyingKey}` do it once and keep the result, as
+BoringSSL's parsed keys behind a WebCrypto `CryptoKey` do. The ML-DSA signing
+key also keeps s₁, s₂ and t₀ in NTT form.
+
+ML-KEM-768 and ML-DSA-65 built for `wasm32-unknown-unknown` (release
+profile, no `simd128`), behind a wasm-bindgen wrapper, in headless Chromium
+158 on a 4-core x86-64 Xeon VM. Each figure is the mean µs per operation over
+1000 operations, including the JS-to-WASM copies. Three runs gave the ranges
+shown; the VM is noisy. WebCrypto (BoringSSL) is in the same page and run.
+
+| Operation | byte-slice API | prepared key | WebCrypto |
+|---|---:|---:|---:|
+| ML-KEM-768 encaps | 64 – 87 | 37 – 40 | 21 – 25 |
+| ML-KEM-768 decaps | 67 – 90 | 43 – 67 | 28 – 42 |
+| ML-DSA-65 sign | 808 – 852 | 686 – 723 | 248 – 327 |
+| ML-DSA-65 verify | 172 – 191 | 80 – 115 | 64 – 68 |
+
+The same WASM module timed in a tight loop in Node 22 (median of 5 runs):
+encapsulation 49 → 27 µs, decapsulation 68 → 40 µs, signing 775 → 552 µs and
+verification 169 → 70 µs. The byte-slice API did not change speed.
+
+The remaining gap to BoringSSL is in the arithmetic, not in key handling:
+on x86-64 and wasm32 moduletto uses the portable NTT and the one-lane Keccak.
+BoringSSL runs Keccak on four lanes with AVX2 and uses a
+lazily reduced 16-bit NTT that the compiler vectorises.
 ---
 
 ## Full ML-KEM-512 session

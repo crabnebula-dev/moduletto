@@ -24,6 +24,18 @@ let k_receiver = ml_kem_768::decaps(&dk, &c)?;            // checks dk (FIPS 203
 assert_eq!(k_sender, k_receiver);
 ```
 
+For many operations under one key, parse it once. `EncapsulationKey` and
+`DecapsulationKey` keep the decoded key, H(ek) and the expanded matrix Â on
+the heap, as BoringSSL's parsed keys do. The results are identical to the
+functions above:
+
+```rust
+let ek = ml_kem_768::EncapsulationKey::from_bytes(&ek)?;   // checks ek (7.2)
+let dk = ml_kem_768::DecapsulationKey::from_bytes(&dk)?;   // checks dk (7.3)
+let (c, k_sender) = ek.encaps_derand(&m);
+let k_receiver = dk.decaps(&c)?;
+```
+
 `tests/kem_kat.rs` runs the NIST ACVP vectors for all three parameter sets against
 these entry points: 25 keyGen, 25 encapsulation and 10 decapsulation cases
 each, plus 10 encapsulation-key and 10 decapsulation-key checks each.
@@ -58,6 +70,17 @@ only.
 `external_mu`, `sign_mu` and `verify_mu` support a message representative μ
 computed elsewhere. HashML-DSA (the pre-hash variant, Algorithms 4 and 5) is
 out of scope and not provided.
+
+`SigningKey` and `VerifyingKey` do the key decoding once: s₁, s₂ and t₀ (or
+t₁) in NTT form, the matrix Â and tr. Signatures are identical to those of
+`sign`; `sign_mu` and `verify_mu` exist on them too:
+
+```rust
+let signer = ml_dsa_65::SigningKey::from_bytes(&sk)?;
+let verifier = ml_dsa_65::VerifyingKey::from_bytes(&pk)?;
+let sig = signer.sign(b"message", b"context", &rnd)?;
+assert!(verifier.verify(b"message", b"context", &sig));
+```
 
 `tests/dsa_kat.rs` runs the NIST ACVP vectors for each parameter set: 25
 keyGen cases, 90 sigGen cases and 45 sigVer cases. The sigGen cases cover the

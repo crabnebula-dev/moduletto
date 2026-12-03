@@ -50,6 +50,7 @@
 #![allow(dead_code)]
 
 extern crate std;
+use std::boxed::Box;
 use std::vec::Vec;
 
 use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
@@ -169,6 +170,99 @@ macro_rules! parameter_set {
                 }))
             }
 
+            /// A parsed and checked encapsulation key, ready for repeated
+            /// encapsulation.
+            ///
+            /// [`encaps_derand`] decodes `ek`, hashes it and expands the
+            /// public matrix Â from ρ on every call. This type does that
+            /// once, in [`EncapsulationKey::from_bytes`], and keeps the
+            /// result on the heap, as BoringSSL's parsed public key does.
+            /// Everything it holds is public.
+            #[derive(Clone)]
+            pub struct EncapsulationKey(std::boxed::Box<super::PublicKey16<$k>>);
+
+            impl EncapsulationKey {
+                /// Parses `ek` with the FIPS 203 section 7.2 checks (length
+                /// and modulus), then decodes it, hashes it and expands Â.
+                pub fn from_bytes(ek: &[u8]) -> Result<Self, KemError> {
+                    super::check_ek::<$k>(ek)?;
+                    Ok(Self(std::boxed::Box::new(super::ek_from_bytes::<$k>(ek))))
+                }
+
+                /// The encoded key `ek`.
+                pub fn to_bytes(&self) -> [u8; EK_BYTES] {
+                    let mut ek = [0u8; EK_BYTES];
+                    super::ek_to_bytes(&self.0, &mut ek);
+                    ek
+                }
+
+                /// FIPS 203 `ML-KEM.Encaps_internal(ek, m)` with this key.
+                /// Same result as [`encaps_derand`] on [`Self::to_bytes`].
+                /// Returns `(ciphertext, shared_secret)`.
+                pub fn encaps_derand(&self, m: &[u8; 32]) -> ([u8; CT_BYTES], [u8; SS_BYTES]) {
+                    crate::dit::with_dit(|| {
+                        let (ct, ss) = super::encaps_prepared::<$k>(&self.0, m);
+                        super::scrub_stack::<{ super::scrub_len($k) }>();
+                        // unwrap: the encoder produces exactly this length.
+                        let c: [u8; CT_BYTES] = super::ct_to_bytes(&ct).try_into().unwrap();
+                        super::declassify(&c);
+                        (c, ss)
+                    })
+                }
+
+                /// FIPS 203 `ML-KEM.Encaps(ek)` with this key, drawing `m`
+                /// from the operating system's CSPRNG. Requires the
+                /// `getrandom` feature.
+                #[cfg(feature = "getrandom")]
+                pub fn encaps(&self) -> Result<([u8; CT_BYTES], [u8; SS_BYTES]), KemError> {
+                    let mut m = zeroize::Zeroizing::new([0u8; 32]);
+                    super::os_random(&mut *m)?;
+                    Ok(self.encaps_derand(&m))
+                }
+            }
+
+            /// A parsed and checked decapsulation key, ready for repeated
+            /// decapsulation.
+            ///
+            /// [`decaps`] checks and decodes `dk`, hashes the embedded `ek`
+            /// and expands Â (for the re-encryption) on every call. This
+            /// type does that once, in [`DecapsulationKey::from_bytes`].
+            /// The decoded key lives on the heap and is wiped when the value
+            /// is dropped.
+            pub struct DecapsulationKey(std::boxed::Box<super::SecretKey16<$k>>);
+
+            impl DecapsulationKey {
+                /// Parses `dk` with the FIPS 203 section 7.3 checks (length
+                /// and the hash of `ek`), then decodes it and expands Â.
+                pub fn from_bytes(dk: &[u8]) -> Result<Self, KemError> {
+                    super::check_dk::<$k>(dk)?;
+                    Ok(crate::dit::with_dit(|| {
+                        let key = super::dk_prepare::<$k>(dk);
+                        super::scrub_stack::<{ super::scrub_len($k) }>();
+                        Self(key)
+                    }))
+                }
+
+                /// The matching encapsulation key.
+                pub fn encapsulation_key(&self) -> EncapsulationKey {
+                    EncapsulationKey(std::boxed::Box::new(self.0.pk.clone()))
+                }
+
+                /// FIPS 203 `ML-KEM.Decaps(dk, c)` with this key. Same result
+                /// as [`decaps`]. Fails only for a wrong-length `c`; a
+                /// tampered ciphertext yields the implicit-rejection key.
+                pub fn decaps(&self, c: &[u8]) -> Result<[u8; SS_BYTES], KemError> {
+                    if c.len() != CT_BYTES {
+                        return Err(KemError::Length);
+                    }
+                    Ok(crate::dit::with_dit(|| {
+                        let ss = super::decaps_prepared::<$k>(&self.0, c);
+                        super::scrub_stack::<{ super::scrub_len($k) }>();
+                        ss
+                    }))
+                }
+            }
+
             /// FIPS 203 section 7.2 encapsulation key check on its own.
             pub fn check_encapsulation_key(ek: &[u8]) -> Result<(), KemError> {
                 super::check_ek::<$k>(ek)
@@ -252,6 +346,28 @@ fn encaps_from_bytes<const K: usize>(ek: &[u8], m: &[u8; 32]) -> (Ciphertext16<K
 #[inline(never)]
 fn decaps_from_bytes<const K: usize>(dk: &[u8], c: &[u8]) -> [u8; 32] {
     decaps::<K>(&dk_from_bytes(dk), &ct_from_bytes(c))
+}
+
+/// Encapsulate with an already parsed key.
+#[inline(never)]
+fn encaps_prepared<const K: usize>(
+    pk: &PublicKey16<K>,
+    m: &[u8; 32],
+) -> (Ciphertext16<K>, [u8; 32]) {
+    encaps::<K>(pk, m)
+}
+
+/// Decode c and decapsulate with an already parsed key.
+#[inline(never)]
+fn decaps_prepared<const K: usize>(sk: &SecretKey16<K>, c: &[u8]) -> [u8; 32] {
+    decaps::<K>(sk, &ct_from_bytes(c))
+}
+
+/// Decode dk onto the heap. Kept out of line, like the cores above, so the
+/// stack copy that `Box::new` moves from lies in the scrubbed region.
+#[inline(never)]
+fn dk_prepare<const K: usize>(dk: &[u8]) -> Box<SecretKey16<K>> {
+    Box::new(dk_from_bytes(dk))
 }
 
 /// Mark derived-but-public data as defined for the ctgrind-style check.
@@ -756,10 +872,15 @@ impl<const K: usize> Drop for SecretKey16<K> {
     }
 }
 
+/// The decoded encapsulation key, with the values every encapsulation
+/// derives from it: the public matrix Â = ExpandA(ρ) and H(ek). All of it is
+/// public.
+#[derive(Clone)]
 struct PublicKey16<const K: usize> {
     t_hat: [Poly16; K],
     rho: [u8; 32],
     h_pk: [u8; 32],
+    a_hat: [[Poly16; K]; K],
 }
 
 /// The compressed ciphertext. The buffers have the ML-KEM-1024 sizes; a
@@ -820,7 +941,14 @@ fn ek_from_bytes<const K: usize>(ek: &[u8]) -> PublicKey16<K> {
     let mut rho = [0u8; 32];
     rho.copy_from_slice(&ek[384 * K..384 * K + 32]);
     let h_pk = sha3_256(&[ek]);
-    PublicKey16 { t_hat, rho, h_pk }
+    // ρ is public, and so is the matrix sampled from it.
+    let a_hat = gen_matrix_i16::<K>(&rho);
+    PublicKey16 {
+        t_hat,
+        rho,
+        h_pk,
+        a_hat,
+    }
 }
 
 /// Serialises `dk` into `out`, which the caller owns. No heap buffer holds
@@ -1439,7 +1567,12 @@ fn keygen<const K: usize>(d: &[u8; 32], z: &[u8; 32]) -> SecretKey16<K> {
     // s_hat stays in the NTT domain, as the reference does.
     SecretKey16 {
         s_hat,
-        pk: PublicKey16 { t_hat, rho, h_pk },
+        pk: PublicKey16 {
+            t_hat,
+            rho,
+            h_pk,
+            a_hat,
+        },
         z: *z,
     }
 }
@@ -1454,7 +1587,7 @@ fn encaps<const K: usize>(pk: &PublicKey16<K>, m: &[u8; 32]) -> (Ciphertext16<K>
     r_seed.copy_from_slice(&g[32..]);
     g.zeroize();
 
-    let a_hat = gen_matrix_i16::<K>(&pk.rho);
+    let a_hat = &pk.a_hat;
     // Nonces 0..k for r (η₁), k..2k for e1 (η₂ = 2), 2k for e2 (η₂).
     let mut r_hat = sample_vec_i16::<K>(&r_seed, 0, eta1(K));
     let mut e1_poly = sample_vec_i16::<K>(&r_seed, K as u8, 2);
@@ -1466,7 +1599,7 @@ fn encaps<const K: usize>(pk: &PublicKey16<K>, m: &[u8; 32]) -> (Ciphertext16<K>
     }
 
     // u = INTT(Aᵀ·r̂) + e1, computed in place in the accumulator.
-    let mut u_poly = matvec_transpose_i16(&a_hat, &r_hat);
+    let mut u_poly = matvec_transpose_i16(a_hat, &r_hat);
     for i in 0..K {
         poly_reduce_i16(&mut u_poly[i]);
         intt_i16(&mut u_poly[i]);

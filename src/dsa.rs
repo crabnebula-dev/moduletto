@@ -475,6 +475,150 @@ macro_rules! parameter_set {
             pub fn verify_mu(pk: &[u8], mu: &[u8; MU_BYTES], sig: &[u8]) -> bool {
                 super::verify_entry::<P, K, L>(pk, &[], Some(mu), sig)
             }
+
+            /// A decoded private key, ready for repeated signing.
+            ///
+            /// [`sign`] decodes `sk`, moves s₁, s₂ and t₀ to the NTT domain
+            /// and expands the public matrix Â on every call. This type does
+            /// that once, in [`SigningKey::from_bytes`], as BoringSSL's
+            /// parsed private key keeps s₁, s₂ and t₀ in NTT form. The
+            /// decoded key lives on the heap and is wiped when the value is
+            /// dropped. Signatures are identical to those of [`sign`].
+            pub struct SigningKey(std::boxed::Box<super::ExpandedSigningKey<K, L>>);
+
+            impl SigningKey {
+                /// Decodes `sk` and expands Â. Fails with
+                /// [`DsaError::Length`] if `sk` is not [`SK_BYTES`] long.
+                pub fn from_bytes(sk: &[u8]) -> Result<Self, DsaError> {
+                    if sk.len() != SK_BYTES {
+                        return Err(DsaError::Length);
+                    }
+                    Ok(crate::dit::with_dit(|| {
+                        let key = super::sk_prepare::<P, K, L>(sk);
+                        super::scrub_stack();
+                        Self(key)
+                    }))
+                }
+
+                /// FIPS 204 `ML-DSA.Sign(sk, M, ctx)` (Algorithm 2) with this
+                /// key and `rnd` supplied by the caller, as [`sign`]. Fails
+                /// with [`DsaError::Context`] if `ctx` is longer than 255
+                /// bytes.
+                pub fn sign(
+                    &self,
+                    m: &[u8],
+                    ctx: &[u8],
+                    rnd: &[u8; RND_BYTES],
+                ) -> Result<[u8; SIG_BYTES], DsaError> {
+                    if ctx.len() > MAX_CONTEXT_BYTES {
+                        return Err(DsaError::Context);
+                    }
+                    let prefix = [0u8, ctx.len() as u8];
+                    Ok(self.sign_parts(&[&prefix, ctx, m], None, rnd))
+                }
+
+                /// FIPS 204 `ML-DSA.Sign(sk, M, ctx)` (Algorithm 2), hedged,
+                /// with `rnd` drawn from the operating system's CSPRNG.
+                /// Requires the `getrandom` feature.
+                #[cfg(feature = "getrandom")]
+                pub fn sign_hedged(
+                    &self,
+                    m: &[u8],
+                    ctx: &[u8],
+                ) -> Result<[u8; SIG_BYTES], DsaError> {
+                    let mut rnd = zeroize::Zeroizing::new([0u8; RND_BYTES]);
+                    super::os_random(&mut *rnd)?;
+                    self.sign(m, ctx, &rnd)
+                }
+
+                /// `ML-DSA.Sign_internal` with an external μ, as [`sign_mu`].
+                pub fn sign_mu(
+                    &self,
+                    mu: &[u8; MU_BYTES],
+                    rnd: &[u8; RND_BYTES],
+                ) -> [u8; SIG_BYTES] {
+                    self.sign_parts(&[], Some(mu), rnd)
+                }
+
+                fn sign_parts(
+                    &self,
+                    m_prime: &[&[u8]],
+                    mu: Option<&[u8; MU_BYTES]>,
+                    rnd: &[u8; RND_BYTES],
+                ) -> [u8; SIG_BYTES] {
+                    let mut sig = [0u8; SIG_BYTES];
+                    crate::dit::with_dit(|| {
+                        super::sign_prepared::<P, K, L>(&self.0, m_prime, mu, rnd, &mut sig);
+                        super::scrub_stack();
+                        super::declassify(&sig[..]);
+                    });
+                    sig
+                }
+            }
+
+            /// A decoded public key, ready for repeated verification.
+            ///
+            /// [`verify`] decodes `pk`, transforms t₁·2^d, expands the public
+            /// matrix Â and hashes `pk` on every call. This type does that
+            /// once, in [`VerifyingKey::from_bytes`]. Everything it holds is
+            /// public.
+            pub struct VerifyingKey(std::boxed::Box<super::ExpandedVerifyingKey<K, L>>);
+
+            impl VerifyingKey {
+                /// Decodes `pk`, expands Â and computes tr = H(pk, 64).
+                /// Fails with [`DsaError::Length`] if `pk` is not
+                /// [`PK_BYTES`] long.
+                pub fn from_bytes(pk: &[u8]) -> Result<Self, DsaError> {
+                    if pk.len() != PK_BYTES {
+                        return Err(DsaError::Length);
+                    }
+                    Ok(Self(std::boxed::Box::new(super::expand_pk::<K, L>(
+                        pk, true,
+                    ))))
+                }
+
+                /// FIPS 204 `ML-DSA.Verify(pk, M, σ, ctx)` (Algorithm 3) with
+                /// this key, as [`verify`]. Returns `false` for a
+                /// wrong-length `sig` and for a context string longer than
+                /// 255 bytes.
+                pub fn verify(&self, m: &[u8], ctx: &[u8], sig: &[u8]) -> bool {
+                    if ctx.len() > MAX_CONTEXT_BYTES {
+                        return false;
+                    }
+                    let prefix = [0u8, ctx.len() as u8];
+                    self.verify_parts(&[&prefix, ctx, m], None, sig)
+                }
+
+                /// `ML-DSA.Verify_internal` with an external μ, as
+                /// [`verify_mu`].
+                pub fn verify_mu(&self, mu: &[u8; MU_BYTES], sig: &[u8]) -> bool {
+                    self.verify_parts(&[], Some(mu), sig)
+                }
+
+                fn verify_parts(
+                    &self,
+                    m_prime: &[&[u8]],
+                    mu: Option<&[u8; MU_BYTES]>,
+                    sig: &[u8],
+                ) -> bool {
+                    if sig.len() != SIG_BYTES {
+                        return false;
+                    }
+                    crate::dit::with_dit(|| {
+                        let Some((z, h)) = super::sig_decode::<P, K, L>(sig) else {
+                            return false;
+                        };
+                        super::verify_core::<P, K, L>(
+                            &self.0,
+                            m_prime,
+                            mu,
+                            &sig[..P::CTILDE_BYTES],
+                            z,
+                            &h,
+                        )
+                    })
+                }
+            }
         }
     };
 }
@@ -1378,9 +1522,37 @@ fn sign<P: Params, const K: usize, const L: usize>(
     rnd: &[u8; 32],
     sig: &mut [u8],
 ) -> u32 {
-    debug_assert_eq!(sig.len(), sig_h::<P, L>() + P::OMEGA + K);
-    // Lines 1 to 4: decode, and move s₁, s₂ and t₀ to the NTT domain in
-    // place.
+    let key = expand_sk::<P, K, L>(sk);
+    let iterations = sign_core::<P, K, L>(&key, m_prime, mu, rnd, sig);
+    drop(key);
+    iterations
+}
+
+/// [`sign`] with a key that [`expand_sk`] has already prepared. Kept out of
+/// line for the same reason as [`sign`].
+#[inline(never)]
+fn sign_prepared<P: Params, const K: usize, const L: usize>(
+    key: &ExpandedSigningKey<K, L>,
+    m_prime: &[&[u8]],
+    mu: Option<&[u8; 64]>,
+    rnd: &[u8; 32],
+    sig: &mut [u8],
+) -> u32 {
+    sign_core::<P, K, L>(key, m_prime, mu, rnd, sig)
+}
+
+/// The private key as signing uses it: decoded, with s₁, s₂ and t₀ in the
+/// NTT domain, and the public matrix Â. `key` wipes itself on drop; Â is
+/// public.
+struct ExpandedSigningKey<const K: usize, const L: usize> {
+    key: SecretKey<K, L>,
+    a_hat: Box<[[Poly; L]]>,
+}
+
+/// FIPS 204 Algorithm 7 lines 1 to 5: decode, move s₁, s₂ and t₀ to the
+/// NTT domain in place, and expand Â. The caller has checked the length.
+#[inline(always)]
+fn expand_sk<P: Params, const K: usize, const L: usize>(sk: &[u8]) -> ExpandedSigningKey<K, L> {
     let mut key = sk_decode::<P, K, L>(sk);
     for p in key
         .s1
@@ -1390,8 +1562,32 @@ fn sign<P: Params, const K: usize, const L: usize>(
     {
         ntt(p);
     }
-    // Line 5.
     let a_hat = expand_a::<K, L>(&key.rho);
+    ExpandedSigningKey { key, a_hat }
+}
+
+/// [`expand_sk`] onto the heap. Kept out of line so that the stack copy
+/// `Box::new` moves from lies in the region the caller then scrubs.
+#[inline(never)]
+fn sk_prepare<P: Params, const K: usize, const L: usize>(
+    sk: &[u8],
+) -> Box<ExpandedSigningKey<K, L>> {
+    Box::new(expand_sk::<P, K, L>(sk))
+}
+
+/// FIPS 204 Algorithm 7 from line 6 on, with the key prepared by
+/// [`expand_sk`].
+#[inline(always)]
+fn sign_core<P: Params, const K: usize, const L: usize>(
+    prepared: &ExpandedSigningKey<K, L>,
+    m_prime: &[&[u8]],
+    mu: Option<&[u8; 64]>,
+    rnd: &[u8; 32],
+    sig: &mut [u8],
+) -> u32 {
+    debug_assert_eq!(sig.len(), sig_h::<P, L>() + P::OMEGA + K);
+    let key = &prepared.key;
+    let a_hat = &prepared.a_hat;
     // Line 6 (skipped for an external μ), computed in place.
     let external_mu = mu;
     let mut mu = [0u8; 64];
@@ -1512,7 +1708,6 @@ fn sign<P: Params, const K: usize, const L: usize>(
     ct0.zeroize();
     z.zeroize();
     h.zeroize();
-    drop(key);
     iterations
 }
 
@@ -1533,34 +1728,43 @@ fn verify_entry<P: Params, const K: usize, const L: usize>(
 }
 
 /// FIPS 204 Algorithm 8 (ML-DSA.Verify_internal) on correctly sized inputs.
-/// The inputs are treated as public, and this returns early on the first
-/// failed check. FIPS 204 section 3.6.3 notes that verification
-/// intermediates can be sensitive, for example for a confidential message.
-/// So the named buffers tr, μ, w′, the w₁′ encoding and the recomputed c̃
-/// are wiped before returning. μ is computed in place, not returned by
-/// value. No stack scrub follows, so copies in callee frames, such as the
-/// Keccak permutation's locals, or in compiler spill slots can remain.
+/// The signature is decoded and its z bound checked before the public key
+/// is expanded, so a malformed signature is rejected cheaply.
 fn verify<P: Params, const K: usize, const L: usize>(
     pk: &[u8],
     m_prime: &[&[u8]],
     mu: Option<&[u8; 64]>,
     sig: &[u8],
 ) -> bool {
-    // Line 2 and 3: sigDecode (Algorithm 27); ⊥ for a malformed hint. The
-    // z check of line 13 is done here, before the expensive part.
-    let mut z = [[0; N]; L];
-    for l in 0..L {
-        let at = P::CTILDE_BYTES + l * Z_POLY_BYTES;
-        bit_unpack(&sig[at..at + Z_POLY_BYTES], GAMMA1, Z_BITS, &mut z[l]);
-        if z[l].iter().any(|&c| exceeds(c, GAMMA1 - P::BETA) != 0) {
-            return false;
-        }
-    }
-    let Some(h) = hint_bit_unpack::<P, K>(&sig[sig_h::<P, L>()..]) else {
+    let Some((z, h)) = sig_decode::<P, K, L>(sig) else {
         return false;
     };
-    let ctilde = &sig[..P::CTILDE_BYTES];
+    // tr is needed only to compute μ here.
+    let vk = expand_pk::<K, L>(pk, mu.is_none());
+    verify_core::<P, K, L>(&vk, m_prime, mu, &sig[..P::CTILDE_BYTES], z, &h)
+}
 
+/// The public key as verification uses it: NTT(t₁·2^d), the public matrix
+/// Â and tr = H(pk, 64).
+struct ExpandedVerifyingKey<const K: usize, const L: usize> {
+    t1_hat: [Poly; K],
+    a_hat: Box<[[Poly; L]]>,
+    tr: [u8; 64],
+}
+
+impl<const K: usize, const L: usize> Drop for ExpandedVerifyingKey<K, L> {
+    fn drop(&mut self) {
+        // Public, but wiped as the other verification intermediates are.
+        self.tr.zeroize();
+    }
+}
+
+/// FIPS 204 Algorithm 8 lines 1, 5 and 6 (pkDecode, ExpandA and tr) on a
+/// correctly sized `pk`. `with_tr` skips the hash when μ is supplied.
+fn expand_pk<const K: usize, const L: usize>(
+    pk: &[u8],
+    with_tr: bool,
+) -> ExpandedVerifyingKey<K, L> {
     // Line 1: pkDecode (Algorithm 23).
     let rho: &[u8; 32] = pk[..32].try_into().unwrap();
     let mut t1_hat = [[0; N]; K];
@@ -1574,20 +1778,57 @@ fn verify<P: Params, const K: usize, const L: usize>(
         }
         ntt(&mut t1_hat[i]);
     }
-
-    // Lines 5 to 8.
     let a_hat = expand_a::<K, L>(rho);
+    let mut tr = [0u8; 64];
+    if with_tr {
+        shake256(&[pk], &mut tr);
+    }
+    ExpandedVerifyingKey { t1_hat, a_hat, tr }
+}
+
+/// Algorithm 8 lines 2 and 3: sigDecode (Algorithm 27), with the z bound of
+/// line 13 checked here, before the expensive part. `None` for a malformed
+/// hint or an out-of-bound z.
+#[allow(clippy::type_complexity)]
+fn sig_decode<P: Params, const K: usize, const L: usize>(
+    sig: &[u8],
+) -> Option<([Poly; L], [Poly; K])> {
+    let mut z = [[0; N]; L];
+    for l in 0..L {
+        let at = P::CTILDE_BYTES + l * Z_POLY_BYTES;
+        bit_unpack(&sig[at..at + Z_POLY_BYTES], GAMMA1, Z_BITS, &mut z[l]);
+        if z[l].iter().any(|&c| exceeds(c, GAMMA1 - P::BETA) != 0) {
+            return None;
+        }
+    }
+    let h = hint_bit_unpack::<P, K>(&sig[sig_h::<P, L>()..])?;
+    Some((z, h))
+}
+
+/// The rest of FIPS 204 Algorithm 8 with a prepared key and a decoded
+/// signature. The inputs are treated as public, and this returns early on
+/// the first failed check. FIPS 204 section 3.6.3 notes that verification
+/// intermediates can be sensitive, for example for a confidential message.
+/// So the named buffers μ, w′, the w₁′ encoding and the recomputed c̃ are
+/// wiped before returning. μ is computed in place, not returned by value.
+/// No stack scrub follows, so copies in callee frames, such as the Keccak
+/// permutation's locals, or in compiler spill slots can remain.
+fn verify_core<P: Params, const K: usize, const L: usize>(
+    vk: &ExpandedVerifyingKey<K, L>,
+    m_prime: &[&[u8]],
+    mu: Option<&[u8; 64]>,
+    ctilde: &[u8],
+    mut z: [Poly; L],
+    h: &[Poly; K],
+) -> bool {
+    let a_hat = &vk.a_hat;
+    let t1_hat = &vk.t1_hat;
     // μ is computed in place, so no by-value copy of it is made.
     let external_mu = mu;
     let mut mu = [0u8; 64];
     match external_mu {
         Some(m) => mu.copy_from_slice(m),
-        None => {
-            let mut tr = [0u8; 64];
-            shake256(&[pk], &mut tr);
-            message_representative(&tr, m_prime, &mut mu);
-            tr.zeroize();
-        }
+        None => message_representative(&vk.tr, m_prime, &mut mu),
     }
     let mut c_hat = sample_in_ball::<P>(ctilde);
     ntt(&mut c_hat);

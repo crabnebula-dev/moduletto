@@ -166,6 +166,37 @@ macro_rules! dsa_tests {
                 assert_scrub_covers_operation("sign", &hay);
             }
 
+            /// As above for decoding a [`set::SigningKey`], which keeps
+            /// the decoded key on the heap.
+            #[test]
+            fn prepare_signing_key_leaves_no_secret_on_stack() {
+                let sk = dsa_key();
+                let sk2 = sk.clone();
+                let hay = stack_after(move || {
+                    let key = set::SigningKey::from_bytes(&sk2).unwrap();
+                    core::hint::black_box(&key);
+                });
+                assert_no_secret("SigningKey::from_bytes", &hay, &dsa_needles(&sk));
+                assert_scrub_covers_operation("SigningKey::from_bytes", &hay);
+            }
+
+            /// As above for signing with a [`set::SigningKey`] decoded in
+            /// another thread.
+            #[test]
+            fn prepared_sign_leaves_no_secret_on_stack() {
+                let sk = dsa_key();
+                let sk2 = sk.clone();
+                let key = std::thread::spawn(move || set::SigningKey::from_bytes(&sk2).unwrap())
+                    .join()
+                    .unwrap();
+                let hay = stack_after(move || {
+                    let sig = Box::new(key.sign(b"stack message", b"ctx", &[0; 32]).unwrap());
+                    core::hint::black_box(&sig);
+                });
+                assert_no_secret("SigningKey::sign", &hay, &dsa_needles(&sk));
+                assert_scrub_covers_operation("SigningKey::sign", &hay);
+            }
+
             /// As above for key generation into caller-owned storage. The
             /// by-value `keygen_internal` may leave copies of `sk` in its
             /// own frames; its documentation says so.
@@ -228,6 +259,27 @@ macro_rules! kem_tests {
             });
             assert_no_secret("decaps", &hay, &needles);
             assert_scrub_covers_operation("decaps", &hay);
+
+            // The prepared decapsulation key: decoding, then decapsulation
+            // with a key decoded in another thread.
+            let dk2 = dk.to_vec();
+            let hay = stack_after(move || {
+                let key = $set::DecapsulationKey::from_bytes(&dk2).unwrap();
+                core::hint::black_box(&key);
+            });
+            assert_no_secret("DecapsulationKey::from_bytes", &hay, &needles);
+            assert_scrub_covers_operation("DecapsulationKey::from_bytes", &hay);
+
+            let dk2 = dk.to_vec();
+            let key = std::thread::spawn(move || $set::DecapsulationKey::from_bytes(&dk2).unwrap())
+                .join()
+                .unwrap();
+            let hay = stack_after(move || {
+                let ss = Box::new(key.decaps(&ct).unwrap());
+                core::hint::black_box(&ss);
+            });
+            assert_no_secret("DecapsulationKey::decaps", &hay, &needles);
+            assert_scrub_covers_operation("DecapsulationKey::decaps", &hay);
 
             let hay = stack_after(move || {
                 let ss = Box::new($set::encaps_derand(&ek, &[3; 32]).unwrap());
