@@ -88,6 +88,13 @@ The same WASM module timed in a tight loop in Node 22 (median of 5 runs):
 encapsulation 49 → 27 µs, decapsulation 68 → 40 µs, signing 775 → 552 µs and
 verification 169 → 70 µs. The byte-slice API did not change speed.
 
+Verification then switched to the standard's indexed swap in `SampleInBall`
+(c̃ is public there; signing keeps the masked pass). In the same Chromium
+setup, ML-DSA-65 verification with a prepared key went from 80 – 115 µs to
+44 – 61 µs over five runs, against 64 – 83 µs for WebCrypto in those runs.
+With the byte-slice API it went to 132 – 144 µs. In Node: 70 → 35 µs
+prepared, 162 → 126 µs byte-slice.
+
 The remaining gap to BoringSSL is in the arithmetic, not in key handling:
 on x86-64 and wasm32 moduletto uses the portable NTT and the one-lane Keccak.
 BoringSSL runs Keccak on four lanes with AVX2 and uses a

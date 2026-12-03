@@ -104,7 +104,9 @@
 //! `ExpandA` samples the public matrix from the public seed ρ and is
 //! variable-time, as `SampleNTT` is in ML-KEM.
 //!
-//! Verification treats its inputs as public and is not constant-time. FIPS
+//! Verification treats its inputs as public and is not constant-time. It
+//! uses the standard's indexed swap in `SampleInBall`, since c̃ is part of
+//! the signature; signing keeps the masked pass. FIPS
 //! 204 section 3.6.3 notes that its intermediates can still be sensitive,
 //! for example when the message is confidential. So verification wipes its
 //! buffers for tr, μ, w′, the w₁′ encoding and the recomputed c̃ before it
@@ -1319,6 +1321,39 @@ fn sample_in_ball<P: Params>(ctilde: &[u8]) -> Poly {
     c
 }
 
+/// FIPS 204 Algorithm 29 (SampleInBall) for verification, where c̃ is part
+/// of the signature and so public. The swap of lines 11 and 12 is two
+/// indexed accesses, as in the standard, instead of the masked pass of
+/// [`sample_in_ball`], which costs O(τ·256) operations instead of O(τ).
+/// Same output as [`sample_in_ball`]. Never call this with a secret c̃: the
+/// memory access pattern reveals where the nonzero coefficients go.
+fn sample_in_ball_vartime<P: Params>(ctilde: &[u8]) -> Poly {
+    const { assert!(P::TAU <= 64) };
+    debug_assert_eq!(ctilde.len(), P::CTILDE_BYTES);
+    let mut xof = ShakeStream::new(136, &[ctilde], 0x1f);
+    let mut block = [0u8; 136];
+    xof.squeeze_block(&mut block);
+    let signs = u64::from_le_bytes(block[..8].try_into().unwrap());
+    let mut pos = 8;
+    let mut c = [0i32; N];
+    for i in N - P::TAU..N {
+        let j = loop {
+            if pos == block.len() {
+                xof.squeeze_block(&mut block);
+                pos = 0;
+            }
+            let b = block[pos] as usize;
+            pos += 1;
+            if b <= i {
+                break b;
+            }
+        };
+        c[i] = c[j];
+        c[j] = 1 - 2 * ((signs >> (i + P::TAU - N)) & 1) as i32;
+    }
+    c
+}
+
 // ── Keys ────────────────────────────────────────────────────────────────────
 
 /// The decoded private key (FIPS 204 Algorithm 25). Wipes K, s₁, s₂ and t₀
@@ -1830,7 +1865,8 @@ fn verify_core<P: Params, const K: usize, const L: usize>(
         Some(m) => mu.copy_from_slice(m),
         None => message_representative(&vk.tr, m_prime, &mut mu),
     }
-    let mut c_hat = sample_in_ball::<P>(ctilde);
+    // c̃ is part of the signature, so public: the standard's swap is safe.
+    let mut c_hat = sample_in_ball_vartime::<P>(ctilde);
     ntt(&mut c_hat);
 
     // Line 9: w′ = NTT⁻¹(Â ∘ NTT(z) − NTT(c) ∘ NTT(t₁·2^d)). Line 10:
@@ -2157,6 +2193,7 @@ mod tests {
             let rho: Vec<u8> = (0..P::CTILDE_BYTES).map(|_| g.next() as u8).collect();
             let c = sample_in_ball::<P>(&rho);
             assert_eq!(c, sample_in_ball_spec(&rho, P::TAU));
+            assert_eq!(c, sample_in_ball_vartime::<P>(&rho));
             assert_eq!(c.iter().filter(|&&x| x != 0).count(), P::TAU);
         }
     }
