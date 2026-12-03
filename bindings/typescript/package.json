@@ -1,0 +1,40 @@
+{
+  "name": "@crabnebula/moduletto",
+  "version": "0.1.0",
+  "description": "ML-KEM, ML-DSA and SLH-DSA (FIPS 203, 204, 205) from moduletto: a native Node.js addon, or WebAssembly",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/crabnebula-dev/moduletto.git",
+    "directory": "bindings/typescript"
+  },
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/node.d.ts",
+      "node": "./dist/node.js",
+      "default": "./dist/web.js"
+    },
+    "./web": {
+      "types": "./dist/web.d.ts",
+      "default": "./dist/web.js"
+    },
+    "./wasm/web/moduletto_wasm_bg.wasm": "./wasm/web/moduletto_wasm_bg.wasm"
+  },
+  "files": ["dist", "native", "wasm"],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:ts": "tsc -p tsconfig.json",
+    "test": "node --test test/*.test.mjs",
+    "test:native": "MODULETTO_BACKEND=native node --test test/*.test.mjs",
+    "test:wasm": "MODULETTO_BACKEND=wasm node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.6.0"
+  }
+}

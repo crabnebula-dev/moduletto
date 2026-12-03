@@ -412,6 +412,25 @@ moduletto = { version = "0.1", features = ["wasm"] }
 moduletto = { version = "0.1", features = ["getrandom"] }
 ```
 
+## Language bindings
+
+The KEM and signature APIs are also available from C, WebAssembly, Go,
+Python, PHP and TypeScript, through one C ABI and one WebAssembly build; see
+[`bindings/`](bindings/README.md).
+
+| Language | Package | Over |
+|----------|---------|------|
+| C | [`bindings/c`](bindings/c) (`moduletto.h`, `libmoduletto_ffi`) | the Rust library |
+| Go | [`bindings/go`](bindings/go) | the C library (cgo) |
+| Python | [`bindings/python`](bindings/python) | the C library (ctypes) |
+| PHP | [`bindings/php`](bindings/php) | the C library (FFI) |
+| TypeScript | [`bindings/typescript`](bindings/typescript) | a native Node.js addon, or WebAssembly |
+
+Only the safe API is exposed: key generation (random or seeded),
+encapsulation, decapsulation and key checks for ML-KEM-512/768/1024; key
+generation, hedged and deterministic signing, and verification for
+ML-DSA-65/87 and SLH-DSA-SHAKE-256s/f. The `hazmat` interfaces are not.
+
 ## Architecture
 
 - **ARM64 (Apple Silicon, Cortex-A)**: NEON int16 NTT for Kyber, i64 scalar for generic ModN

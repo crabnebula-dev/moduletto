@@ -1,0 +1,14 @@
+{
+  "description": "Known answers shared by the tests of every binding. KEM: SHA-256 of ek || dk from keygen_from_seed(seed), seed[i] = i. Signatures: SHA-256 of pk || sk || sig, with (pk, sk) from keygen_from_seed(seed), seed[i] = i, and sig the deterministic signature of the message 'moduletto' under the context 'kat'. The common crate's test seeded_outputs_are_the_core_librarys shows these outputs are the core library's own.",
+  "message": "moduletto",
+  "context": "kat",
+  "sha256": {
+    "ML-KEM-512": "455df78478ae83c0037b34cf848965804ba5d94ca631adcebf1aa535e1541693",
+    "ML-KEM-768": "1e87ab6b57eba5b82c6ea17c19d7bff3f4a03239fd16a554b04eb9f309b60a56",
+    "ML-KEM-1024": "4a912c6a35e14ea594a129d4b6fbb260b750ca395444a9c72738b730eb47eb36",
+    "ML-DSA-65": "283ffaeb79b178445448848feb016534eee758da5326b39789d357860a98cb2e",
+    "ML-DSA-87": "58fc677af65ad4a61ec41cf0b640fcfbf56b02638db71e2643db16ff2bd028e1",
+    "SLH-DSA-SHAKE-256s": "979d9c17a511e71173cc74c8cc80e7f9662c6ac0725fe7df038ce7969aa80fef",
+    "SLH-DSA-SHAKE-256f": "f06bcc1daaf72383c5ec76f708aae91d113a46a14b7eb541cac3066675b981c4"
+  }
+}

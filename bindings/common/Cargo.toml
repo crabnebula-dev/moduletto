@@ -1,0 +1,13 @@
+[package]
+name = "moduletto-bindings"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "The parameter-set dispatch shared by the C, WebAssembly and Node bindings of moduletto"
+repository = "https://github.com/crabnebula-dev/moduletto"
+publish = false
+
+[dependencies]
+moduletto = { path = "../..", features = ["getrandom"] }
+getrandom = "0.4"
+zeroize = { version = "1.8", default-features = false }

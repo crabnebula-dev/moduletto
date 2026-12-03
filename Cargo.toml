@@ -12,6 +12,14 @@ repository = "https://github.com/crabnebula-dev/moduletto"
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+# The language bindings (bindings/README.md). `cargo build` and `cargo test`
+# at the root still act on this crate only; pass `-p <crate>` or
+# `--workspace` for the bindings. The fuzz crate is a separate workspace.
+[workspace]
+members = [".", "bindings/common", "bindings/c", "bindings/wasm", "bindings/node"]
+default-members = ["."]
+exclude = ["fuzz"]
+
 [dependencies]
 # Constant-time primitives with inline asm barrier (side-channel hardening)
 subtle = { version = "2.6", default-features = false, features = ["core_hint_black_box"] }

@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "moduletto"
+version = "0.1.0"
+description = "ML-KEM, ML-DSA and SLH-DSA (FIPS 203, 204, 205) through the C ABI of moduletto"
+readme = "README.md"
+license = "MIT OR Apache-2.0"
+requires-python = ">=3.9"
+classifiers = ["Topic :: Security :: Cryptography"]
+
+[project.urls]
+Repository = "https://github.com/crabnebula-dev/moduletto"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# The shared library is not part of the source tree: build it with
+# `cargo build --release -p moduletto-ffi` and either point MODULETTO_LIB at
+# it or copy it next to src/moduletto/__init__.py before building a wheel.
+[tool.setuptools.package-data]
+moduletto = ["libmoduletto_ffi.*", "moduletto_ffi.dll"]
