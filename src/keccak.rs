@@ -1,5 +1,6 @@
 //! Keccak-f[1600], the SHA-3 hashes and the SHAKE XOFs (FIPS 202), shared by
-//! [`crate::kem`] (ML-KEM, FIPS 203) and [`crate::dsa`] (ML-DSA, FIPS 204).
+//! [`crate::kem`] (ML-KEM, FIPS 203), [`crate::dsa`] (ML-DSA, FIPS 204) and
+//! [`crate::slh`] (SLH-DSA, FIPS 205).
 //!
 //! The permutation is the inline XKCP translation that used to live in
 //! `src/kem.rs`; moving it here changed no code. On AArch64 with FEAT_SHA3,

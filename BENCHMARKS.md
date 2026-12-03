@@ -17,6 +17,53 @@ repeats, keygen + encaps + decaps, shared-secret agreement asserted).
 
 ---
 
+## Library API, every parameter set (2026-12-03)
+
+The public entry points of `moduletto::kem`, `moduletto::dsa` and
+`moduletto::slh` on Apple M5, release profile, rustc 1.98.1. Each figure is
+the best of 7 repeats of a loop over the operation, timed with
+`Instant::now()` by a throwaway harness that is not in the repository. These
+calls include the input checks, DIT and the stack scrub, so they are slower
+than the session table below, which times `examples/kyber_benchmark.rs`.
+The figures were not compared with another library.
+
+| ML-KEM (FIPS 203) | 512 | 768 | 1024 |
+|---|---:|---:|---:|
+| NIST security category | 1 | 3 | 5 |
+| `keygen_derand` | 5.1 µs | 8.9 µs | 12.8 µs |
+| `encaps_derand` | 6.3 µs | 10.3 µs | 14.4 µs |
+| `decaps` | 9.8 µs | 15.0 µs | 20.5 µs |
+
+The stack scrub grew on 2026-12-03 from 32 KiB for every set to 48, 64 and
+80 KiB, so that it covers debug builds and ML-KEM-1024. Measured against the
+previous commit in the same session, that costs ML-KEM-512 and ML-KEM-768
+between 0.5% and 2.5% per operation (largest: ML-KEM-768 key generation,
+8.64 → 8.85 µs).
+
+| ML-DSA (FIPS 204) | 65 | 87 |
+|---|---:|---:|
+| NIST security category | 3 | 5 |
+| `keygen_internal` | 39 µs | 59 µs |
+| `sign`, mean over 256 values of `rnd` | 242 µs | 239 µs |
+| `verify` | 44 µs | 66 µs |
+
+Signing time is dominated by the rejection-loop count, which varies with
+`rnd`; the mean is over one key and one message. ML-DSA-87 does more work per
+iteration than ML-DSA-65 but rejects less often.
+
+| SLH-DSA (FIPS 205) | SHAKE-256s | SHAKE-256f |
+|---|---:|---:|
+| NIST security category | 5 | 5 |
+| `keygen_internal` | 69 ms | 4.3 ms |
+| `sign` | 843 ms | 88 ms |
+| `verify` | 1.2 ms | 2.3 ms |
+
+SLH-DSA computes one SHAKE256 at a time with the scalar Keccak. It does not
+yet use the two-lane FEAT_SHA3 Keccak that ML-KEM and ML-DSA use for
+sampling.
+
+---
+
 ## Full ML-KEM-512 session
 
 | Phase | moduletto NEON i16 | LibOQS 0.16.0 | LibOQS 0.15.0 | Kyber C Ref |

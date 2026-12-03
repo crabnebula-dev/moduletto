@@ -1,10 +1,10 @@
 //! The library `kem` module against the NIST ACVP ML-KEM vectors (FIPS 203):
-//! for ML-KEM-512 and ML-KEM-768, 25 keyGen, 25 encapsulation and 10
+//! for ML-KEM-512, ML-KEM-768 and ML-KEM-1024, 25 keyGen, 25 encapsulation and 10
 //! decapsulation cases each, plus 10 encapsulation-key and 10
 //! decapsulation-key checks each. `tests/kat/extract.mjs` regenerates the
 //! files from an ACVP-Server checkout.
 
-use moduletto::kem::{self, ml_kem_512, ml_kem_768, KemError};
+use moduletto::kem::{self, ml_kem_1024, ml_kem_512, ml_kem_768, KemError};
 
 type Keygen = fn(&[u8; 32], &[u8; 32]) -> (Vec<u8>, Vec<u8>);
 type Encaps = fn(&[u8], &[u8; 32]) -> Result<(Vec<u8>, [u8; 32]), KemError>;
@@ -35,6 +35,16 @@ const ML_KEM_768: Set = Set {
     },
     encaps: |ek, m| ml_kem_768::encaps_derand(ek, m).map(|(c, k)| (c.to_vec(), k)),
     decaps: ml_kem_768::decaps,
+};
+
+const ML_KEM_1024: Set = Set {
+    kats: include_str!("kat/ml_kem_1024_fips203.txt"),
+    keygen: |d, z| {
+        let (ek, dk) = ml_kem_1024::keygen_derand(d, z);
+        (ek.to_vec(), dk.to_vec())
+    },
+    encaps: |ek, m| ml_kem_1024::encaps_derand(ek, m).map(|(c, k)| (c.to_vec(), k)),
+    decaps: ml_kem_1024::decaps,
 };
 
 fn unhex(s: &str) -> Vec<u8> {
@@ -91,6 +101,26 @@ fn acvp_ml_kem_768() {
     run(&ML_KEM_768);
 }
 
+#[test]
+fn acvp_ml_kem_1024() {
+    run(&ML_KEM_1024);
+}
+
+/// FIPS 203 Table 3: the sizes of every parameter set.
+#[test]
+fn sizes_match_fips_203_table_3() {
+    use {ml_kem_1024 as c5, ml_kem_512 as c1, ml_kem_768 as c3};
+    assert_eq!((c1::EK_BYTES, c1::DK_BYTES, c1::CT_BYTES), (800, 1632, 768));
+    assert_eq!(
+        (c3::EK_BYTES, c3::DK_BYTES, c3::CT_BYTES),
+        (1184, 2400, 1088)
+    );
+    assert_eq!(
+        (c5::EK_BYTES, c5::DK_BYTES, c5::CT_BYTES),
+        (1568, 3168, 1568)
+    );
+}
+
 /// ACVP encapsulationKeyCheck and decapsulationKeyCheck groups.
 #[test]
 fn acvp_key_checks() {
@@ -102,6 +132,8 @@ fn acvp_key_checks() {
             ("dkcheck", "ML-KEM-512") => ml_kem_512::check_decapsulation_key(&key),
             ("ekcheck", "ML-KEM-768") => ml_kem_768::check_encapsulation_key(&key),
             ("dkcheck", "ML-KEM-768") => ml_kem_768::check_decapsulation_key(&key),
+            ("ekcheck", "ML-KEM-1024") => ml_kem_1024::check_encapsulation_key(&key),
+            ("dkcheck", "ML-KEM-1024") => ml_kem_1024::check_decapsulation_key(&key),
             other => panic!("unknown record {other:?}"),
         };
         assert_eq!(
@@ -114,7 +146,7 @@ fn acvp_key_checks() {
         );
         n += 1;
     }
-    assert_eq!(n, 40);
+    assert_eq!(n, 60);
 }
 
 #[test]
@@ -150,6 +182,26 @@ fn input_checks() {
     let mut dk2 = dk;
     dk2[768 * 3 + 40] ^= 1;
     assert_eq!(ml_kem_768::decaps(&dk2, &c), Err(KemError::InvalidKey));
+    // ML-KEM-1024 through the same checks: round trip, implicit rejection,
+    // and keys of the other sets refused by length.
+    let (ek5, dk5) = ml_kem_1024::keygen_derand(&[1; 32], &[2; 32]);
+    let (c5, k5) = ml_kem_1024::encaps_derand(&ek5, &[3; 32]).unwrap();
+    assert_eq!(ml_kem_1024::decaps(&dk5, &c5).unwrap(), k5);
+    let mut c5b = c5;
+    c5b[1567] ^= 0x80;
+    assert_ne!(ml_kem_1024::decaps(&dk5, &c5b).unwrap(), k5);
+    assert_eq!(
+        ml_kem_1024::encaps_derand(&ek, &[0; 32]),
+        Err(KemError::Length)
+    );
+    assert_eq!(ml_kem_1024::decaps(&dk, &c5), Err(KemError::Length));
+    assert_eq!(ml_kem_1024::decaps(&dk5, &c), Err(KemError::Length));
+    #[cfg(feature = "getrandom")]
+    {
+        let (ek, dk) = ml_kem_1024::keygen().unwrap();
+        let (c, k) = ml_kem_1024::encaps(&ek).unwrap();
+        assert_eq!(ml_kem_1024::decaps(&dk, &c).unwrap(), k);
+    }
     // A 512 key is not a 768 key.
     let (ek512, _) = ml_kem_512::keygen_derand(&[1; 32], &[2; 32]);
     assert_eq!(
@@ -177,7 +229,7 @@ fn implicit_rejection_matches_shake256_for_every_bit() {
         out
     }
 
-    fn check(set: &Set, dk_len: usize, ct_len: usize) {
+    fn check(set: &Set, dk_len: usize, ct_len: usize, v_len: usize) {
         let d = [0x11u8; 32];
         let z = [0x22u8; 32];
         let (ek, dk) = (set.keygen)(&d, &z);
@@ -186,7 +238,10 @@ fn implicit_rejection_matches_shake256_for_every_bit() {
         let (c, k) = (set.encaps)(&ek, &[0x33u8; 32]).unwrap();
         assert_eq!(c.len(), ct_len);
         assert_eq!((set.decaps)(&dk, &c).unwrap(), k);
-        for pos in [0usize, 1, 2, 159, ct_len - 129, ct_len - 128, ct_len - 1] {
+        // The last byte of u and the first of v sit either side of
+        // `ct_len - v_len`.
+        let v = ct_len - v_len;
+        for pos in [0usize, 1, 2, 159, v - 1, v, ct_len - 1] {
             for bit in 0..8 {
                 let mut c2 = c.clone();
                 c2[pos] ^= 1 << bit;
@@ -197,6 +252,12 @@ fn implicit_rejection_matches_shake256_for_every_bit() {
         }
     }
 
-    check(&ML_KEM_512, ml_kem_512::DK_BYTES, ml_kem_512::CT_BYTES);
-    check(&ML_KEM_768, ml_kem_768::DK_BYTES, ml_kem_768::CT_BYTES);
+    check(&ML_KEM_512, ml_kem_512::DK_BYTES, ml_kem_512::CT_BYTES, 128);
+    check(&ML_KEM_768, ml_kem_768::DK_BYTES, ml_kem_768::CT_BYTES, 128);
+    check(
+        &ML_KEM_1024,
+        ml_kem_1024::DK_BYTES,
+        ml_kem_1024::CT_BYTES,
+        160,
+    );
 }

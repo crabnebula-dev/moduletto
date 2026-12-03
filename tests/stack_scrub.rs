@@ -1,14 +1,15 @@
-//! Stack-paint regression tests for the stack scrub of the ML-DSA and
-//! ML-KEM entry points.
+//! Stack-paint regression tests for the stack scrub of the ML-DSA, SLH-DSA
+//! and ML-KEM entry points, for every parameter set.
 //!
 //! Each test runs in a fresh thread. It first paints a large region of the
 //! stack with a marker byte, then calls one entry point, then reads the dead
 //! stack below the caller back. Two properties are checked:
 //!
-//! * no copy of a secret key component (K, packed s₁ or t₀ for ML-DSA; the
-//!   packed ŝ or z for ML-KEM) is left anywhere below the caller;
-//! * for ML-DSA, nothing below the scrub buffer was touched, so the scrub
-//!   covers the deepest frame of the operation.
+//! * no copy of a secret key component (K, packed s₁ or t₀ for ML-DSA;
+//!   SK.seed or SK.prf for SLH-DSA; the packed ŝ or z for ML-KEM) is left
+//!   anywhere below the caller;
+//! * nothing below the scrub buffer was touched, so the scrub covers the
+//!   deepest frame of the operation.
 //!
 //! Both properties must hold in the release profile, where LTO inlines
 //! aggressively, and in the debug profile, where nothing is inlined and the
@@ -18,15 +19,16 @@
 //! machine. It is done with volatile raw reads inside the mapped 16 MiB
 //! thread stack, which works on every tier-1 target.
 
-use moduletto::dsa::ml_dsa_65;
-use moduletto::kem::ml_kem_768;
+use moduletto::kem::{ml_kem_1024, ml_kem_512, ml_kem_768};
+use moduletto::slh::{slh_dsa_shake_256f, slh_dsa_shake_256s};
 
 const STACK: usize = 16 * 1024 * 1024;
 /// How far below the caller to paint and to search.
 const WINDOW: usize = 2 * 1024 * 1024;
 const PAINT: u8 = 0xa5;
-/// The shortest zero run taken to be the scrub buffer.
-const MIN_SCRUB_RUN: usize = 64 * 1024;
+/// The shortest zero run taken to be the scrub buffer: just under the
+/// smallest scrub, ML-KEM-512's 48 KiB.
+const MIN_SCRUB_RUN: usize = 44 * 1024;
 /// Bytes below the scrub buffer that the scrub's own callee (`memset` and,
 /// in debug builds, `write_bytes`) may use for its frame.
 const SCRUB_CALLEE_SLACK: usize = 512;
@@ -124,87 +126,166 @@ fn assert_scrub_covers_operation(what: &str, hay: &[u8]) {
     }
 }
 
-fn dsa_key() -> Vec<u8> {
-    // Generated in another thread so that its residue is not on the test's
-    // stack.
-    std::thread::spawn(|| ml_dsa_65::keygen_internal(&[0x3c; 32]).1.to_vec())
-        .join()
-        .unwrap()
+/// The ML-DSA tests for one parameter set. `$t0` is an offset inside the
+/// packed t₀ of the private key.
+macro_rules! dsa_tests {
+    ($set:ident, $t0:expr) => {
+        mod $set {
+            use super::*;
+            use moduletto::dsa::$set as set;
+
+            fn dsa_key() -> Vec<u8> {
+                // Generated in another thread so that its residue is not on
+                // the test's stack.
+                std::thread::spawn(|| set::keygen_internal(&[0x3c; 32]).1.to_vec())
+                    .join()
+                    .unwrap()
+            }
+
+            fn dsa_needles(sk: &[u8]) -> [(&'static str, &[u8]); 3] {
+                [
+                    ("K", &sk[32..64]),
+                    ("packed s1", &sk[128..160]),
+                    ("packed t0", &sk[$t0..$t0 + 32]),
+                ]
+            }
+
+            /// FIPS 204 section 3.6.3: no copy of K, s₁ or t₀ survives
+            /// signing on the stack, and the scrub reaches the deepest frame
+            /// of the signing core.
+            #[test]
+            fn sign_leaves_no_secret_on_stack() {
+                let sk = dsa_key();
+                let sk2 = sk.clone();
+                let hay = stack_after(move || {
+                    let sig =
+                        Box::new(set::sign(&sk2, b"stack message", b"ctx", &[0; 32]).unwrap());
+                    core::hint::black_box(&sig);
+                });
+                assert_no_secret("sign", &hay, &dsa_needles(&sk));
+                assert_scrub_covers_operation("sign", &hay);
+            }
+
+            /// As above for key generation into caller-owned storage. The
+            /// by-value `keygen_internal` may leave copies of `sk` in its
+            /// own frames; its documentation says so.
+            #[test]
+            fn keygen_into_leaves_no_secret_on_stack() {
+                let sk = dsa_key();
+                let hay = stack_after(|| {
+                    let mut pk = Box::new([0u8; set::PK_BYTES]);
+                    let mut sk = Box::new([0u8; set::SK_BYTES]);
+                    set::keygen_internal_into(&[0x3c; 32], &mut pk, &mut sk);
+                    core::hint::black_box((&pk, &sk));
+                });
+                assert_no_secret("keygen_internal_into", &hay, &dsa_needles(&sk));
+                assert_scrub_covers_operation("keygen_internal_into", &hay);
+            }
+
+            /// As above for the RNG-backed `keygen_into` (FIPS 204
+            /// Algorithm 1). The key is random, so the needles are read from
+            /// the heap copy afterwards.
+            #[cfg(feature = "getrandom")]
+            #[test]
+            fn os_keygen_into_leaves_no_secret_on_stack() {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let hay = stack_after(move || {
+                    let mut pk = Box::new([0u8; set::PK_BYTES]);
+                    let mut sk = Box::new([0u8; set::SK_BYTES]);
+                    set::keygen_into(&mut pk, &mut sk).unwrap();
+                    core::hint::black_box((&pk, &sk));
+                    tx.send(sk).unwrap();
+                });
+                let sk = rx.recv().unwrap();
+                assert_no_secret("keygen_into", &hay, &dsa_needles(&sk[..]));
+                assert_scrub_covers_operation("keygen_into", &hay);
+            }
+        }
+    };
 }
 
-fn dsa_needles(sk: &[u8]) -> [(&'static str, &[u8]); 3] {
-    [
-        ("K", &sk[32..64]),
-        ("packed s1", &sk[128..160]),
-        ("packed t0", &sk[2000..2032]),
-    ]
+dsa_tests!(ml_dsa_65, 2000);
+dsa_tests!(ml_dsa_87, 2800);
+
+/// The ML-KEM tests for one parameter set: no copy of the packed ŝ or of z
+/// survives decapsulation or key generation on the stack, and the scrub
+/// reaches the deepest frame.
+macro_rules! kem_tests {
+    ($name:ident, $set:ident) => {
+        #[test]
+        fn $name() {
+            let (ek, dk) = std::thread::spawn(|| $set::keygen_derand(&[7; 32], &[9; 32]))
+                .join()
+                .unwrap();
+            let (ct, _) = $set::encaps_derand(&ek, &[3; 32]).unwrap();
+            let n = dk.len();
+            let needles: [(&str, &[u8]); 2] = [("packed s", &dk[..32]), ("z", &dk[n - 32..])];
+
+            let dk2 = dk.to_vec();
+            let hay = stack_after(move || {
+                let ss = Box::new($set::decaps(&dk2, &ct).unwrap());
+                core::hint::black_box(&ss);
+            });
+            assert_no_secret("decaps", &hay, &needles);
+            assert_scrub_covers_operation("decaps", &hay);
+
+            let hay = stack_after(move || {
+                let ss = Box::new($set::encaps_derand(&ek, &[3; 32]).unwrap());
+                core::hint::black_box(&ss);
+            });
+            assert_scrub_covers_operation("encaps", &hay);
+        }
+    };
 }
 
-/// FIPS 204 section 3.6.3: no copy of K, s₁ or t₀ survives signing on the
-/// stack, and the scrub reaches the deepest frame of the signing core.
-#[test]
-fn dsa_sign_leaves_no_secret_on_stack() {
-    let sk = dsa_key();
-    let sk2 = sk.clone();
-    let hay = stack_after(move || {
-        let sig = Box::new(ml_dsa_65::sign(&sk2, b"stack message", b"ctx", &[0; 32]).unwrap());
-        core::hint::black_box(&sig);
-    });
-    assert_no_secret("sign", &hay, &dsa_needles(&sk));
-    assert_scrub_covers_operation("sign", &hay);
+kem_tests!(kem_512_leaves_no_secret_on_stack, ml_kem_512);
+kem_tests!(kem_768_leaves_no_secret_on_stack, ml_kem_768);
+kem_tests!(kem_1024_leaves_no_secret_on_stack, ml_kem_1024);
+
+/// The SLH-DSA tests for one parameter set: no copy of SK.seed or SK.prf
+/// survives signing or key generation on the stack, and the scrub reaches
+/// the deepest frame. The "f" set signs in the debug profile too; the "s"
+/// set is too slow there and signs only in the release profile.
+macro_rules! slh_tests {
+    ($name:ident, $set:ident, $sign_in_debug:expr) => {
+        #[test]
+        fn $name() {
+            // The seeds live on the heap: a constant would be materialised
+            // in the calling frame, above the scrub, and found there.
+            let seeds = || vec![[0x61u8; 32], [0x7e; 32], [0x19; 32]];
+            let own = seeds();
+            let needles: [(&str, &[u8]); 2] = [("SK.seed", &own[0]), ("SK.prf", &own[1])];
+            let s = seeds();
+            let hay = stack_after(move || {
+                let mut pk = Box::new([0u8; $set::PK_BYTES]);
+                let mut sk = Box::new([0u8; $set::SK_BYTES]);
+                $set::keygen_internal_into(&s[0], &s[1], &s[2], &mut pk, &mut sk);
+                core::hint::black_box((&pk, &sk));
+            });
+            assert_no_secret("keygen_internal_into", &hay, &needles);
+            assert_scrub_covers_operation("keygen_internal_into", &hay);
+
+            if $sign_in_debug || !cfg!(debug_assertions) {
+                let s = seeds();
+                let sk = std::thread::spawn(move || {
+                    $set::keygen_internal(&s[0], &s[1], &s[2]).1.to_vec()
+                })
+                .join()
+                .unwrap();
+                let hay = stack_after(move || {
+                    let sig = $set::sign(&sk, b"stack message", b"ctx", None).unwrap();
+                    core::hint::black_box(&sig);
+                });
+                assert_no_secret("sign", &hay, &needles);
+                assert_scrub_covers_operation("sign", &hay);
+            }
+        }
+    };
 }
 
-/// As above for key generation into caller-owned storage. The by-value
-/// `keygen_internal` may leave copies of `sk` in its own frames; its
-/// documentation says so.
-#[test]
-fn dsa_keygen_into_leaves_no_secret_on_stack() {
-    let sk = dsa_key();
-    let hay = stack_after(|| {
-        let mut pk = Box::new([0u8; ml_dsa_65::PK_BYTES]);
-        let mut sk = Box::new([0u8; ml_dsa_65::SK_BYTES]);
-        ml_dsa_65::keygen_internal_into(&[0x3c; 32], &mut pk, &mut sk);
-        core::hint::black_box((&pk, &sk));
-    });
-    assert_no_secret("keygen_internal_into", &hay, &dsa_needles(&sk));
-    assert_scrub_covers_operation("keygen_internal_into", &hay);
-}
-
-/// As above for the RNG-backed `keygen_into` (FIPS 204 Algorithm 1). The
-/// key is random, so the needles are read from the heap copy afterwards.
-#[cfg(feature = "getrandom")]
-#[test]
-fn dsa_os_keygen_into_leaves_no_secret_on_stack() {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let hay = stack_after(move || {
-        let mut pk = Box::new([0u8; ml_dsa_65::PK_BYTES]);
-        let mut sk = Box::new([0u8; ml_dsa_65::SK_BYTES]);
-        ml_dsa_65::keygen_into(&mut pk, &mut sk).unwrap();
-        core::hint::black_box((&pk, &sk));
-        tx.send(sk).unwrap();
-    });
-    let sk = rx.recv().unwrap();
-    assert_no_secret("keygen_into", &hay, &dsa_needles(&sk[..]));
-    assert_scrub_covers_operation("keygen_into", &hay);
-}
-
-/// No copy of the packed ŝ or of z survives ML-KEM decapsulation on the
-/// stack.
-#[test]
-fn kem_decaps_leaves_no_secret_on_stack() {
-    let (ek, dk) = std::thread::spawn(|| ml_kem_768::keygen_derand(&[7; 32], &[9; 32]))
-        .join()
-        .unwrap();
-    let (ct, _) = ml_kem_768::encaps_derand(&ek, &[3; 32]).unwrap();
-    let dk2 = dk.to_vec();
-    let hay = stack_after(move || {
-        let ss = Box::new(ml_kem_768::decaps(&dk2, &ct).unwrap());
-        core::hint::black_box(&ss);
-    });
-    let n = dk.len();
-    assert_no_secret(
-        "decaps",
-        &hay,
-        &[("packed s", &dk[..32]), ("z", &dk[n - 32..])],
-    );
-}
+slh_tests!(slh_256f_leaves_no_secret_on_stack, slh_dsa_shake_256f, true);
+slh_tests!(
+    slh_256s_leaves_no_secret_on_stack,
+    slh_dsa_shake_256s,
+    false
+);

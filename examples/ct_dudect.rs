@@ -11,12 +11,13 @@
 //!
 //! What is compared (fixed vs. random, or valid vs. tampered):
 //!
-//! - `decaps_valid_vs_tampered_{512,768}`: same key, a valid ciphertext against
+//! - `decaps_valid_vs_tampered_{512,768,1024}`: same key, a valid ciphertext against
 //!   one with a random bit flipped. Exercises the implicit-rejection path.
-//! - `decaps_fixed_vs_random_message_{512,768}`: same key, ciphertexts of a fixed
+//! - `decaps_fixed_vs_random_message_{512,768,1024}`: same key, ciphertexts of a fixed
 //!   message against ciphertexts of random messages. The decrypted message and
 //!   the re-encryption randomness are the secrets here.
-//! - `encaps_fixed_vs_random_message_768`: same ek, fixed m against random m.
+//! - `encaps_fixed_vs_random_message_{512,768,1024}`: same ek, fixed m against
+//!   random m.
 //! - `ntt_ct_mul_fixed_vs_random`: `NTTPoly::ct_mul_ntt` on zero polynomials
 //!   against random ones.
 //! - `modn_ct_ops_fixed_vs_random`: 256 `ct_mul`/`ct_add`/`ct_sub`/`ct_select`
@@ -44,6 +45,9 @@
 //!   keys an earlier version reported |t| up to 6.7 on Apple M5. At one
 //!   iteration per sample, three runs on Apple M5 gave max t = +1.95,
 //!   −2.98 and −2.34.
+//! - `dsa_87_sign_key_a_vs_key_b`: the same for ML-DSA-87.
+//!
+//! SLH-DSA (`moduletto::slh`) is not measured here.
 //! - `hw_mul64_zero_vs_random` and `hw_mul64_zero_vs_random_dit`: not this
 //!   crate's code but the CPU's: a dependent chain of 64-bit multiplies on
 //!   all-zero against random operands, with `PSTATE.DIT` clear and set. On
@@ -68,8 +72,8 @@
 
 use dudect_bencher::{ctbench_main, rand::RngExt, BenchRng, Class, CtRunner};
 use moduletto::dit::with_dit;
-use moduletto::dsa::ml_dsa_65;
-use moduletto::kem::{ml_kem_512, ml_kem_768};
+use moduletto::dsa::{ml_dsa_65, ml_dsa_87};
+use moduletto::kem::{ml_kem_1024, ml_kem_512, ml_kem_768};
 use moduletto::modn_ct::ConstantTimeOps;
 use moduletto::{KyberCoeff, ModN, NTTPoly, KYBER_N};
 
@@ -178,49 +182,63 @@ kem_benches!(
     encaps_fixed_vs_random_message_768
 );
 
+kem_benches!(
+    ml_kem_1024,
+    decaps_valid_vs_tampered_1024,
+    decaps_fixed_vs_random_message_1024,
+    encaps_fixed_vs_random_message_1024
+);
+
 /// Rejection-loop iterations of every timed ML-DSA signing, in both classes.
 const DSA_ITERATIONS: u32 = 1;
 
-fn dsa_sign_key_a_vs_key_b(runner: &mut CtRunner, rng: &mut BenchRng) {
-    let (_, sk_a) = ml_dsa_65::keygen_internal(&bytes32(rng));
-    let (_, other) = ml_dsa_65::keygen_internal(&bytes32(rng));
-    // Key B keeps A's public parts (ρ and tr) and takes the secret parts
-    // (K, s1, s2, t0) of another key. ExpandA over ρ is variable-time by
-    // design, so a different ρ alone would separate the classes.
-    let mut sk_b = sk_a;
-    sk_b[32..64].copy_from_slice(&other[32..64]);
-    sk_b[128..].copy_from_slice(&other[128..]);
-    let m = bytes32(rng);
-    // The loop count is public and its mean differs between keys, so every
-    // timed signing runs exactly DSA_ITERATIONS iterations. For each sample,
-    // draw rnd until signing under that sample's key takes that many.
-    let rnd_for = |sk: &[u8], rng: &mut BenchRng| loop {
-        let rnd = bytes32(rng);
-        let (_, n) = ml_dsa_65::sign_iterations(sk, &m, b"", &rnd).unwrap();
-        if n == DSA_ITERATIONS {
-            break rnd;
+macro_rules! dsa_bench {
+    ($name:ident, $set:ident) => {
+        fn $name(runner: &mut CtRunner, rng: &mut BenchRng) {
+            let (_, sk_a) = $set::keygen_internal(&bytes32(rng));
+            let (_, other) = $set::keygen_internal(&bytes32(rng));
+            // Key B keeps A's public parts (ρ and tr) and takes the secret parts
+            // (K, s1, s2, t0) of another key. ExpandA over ρ is variable-time by
+            // design, so a different ρ alone would separate the classes.
+            let mut sk_b = sk_a;
+            sk_b[32..64].copy_from_slice(&other[32..64]);
+            sk_b[128..].copy_from_slice(&other[128..]);
+            let m = bytes32(rng);
+            // The loop count is public and its mean differs between keys, so every
+            // timed signing runs exactly DSA_ITERATIONS iterations. For each sample,
+            // draw rnd until signing under that sample's key takes that many.
+            let rnd_for = |sk: &[u8], rng: &mut BenchRng| loop {
+                let rnd = bytes32(rng);
+                let (_, n) = $set::sign_iterations(sk, &m, b"", &rnd).unwrap();
+                if n == DSA_ITERATIONS {
+                    break rnd;
+                }
+            };
+            // Each sample owns a heap copy of its key, allocated in sample order.
+            // With one fixed buffer per class, each class would always run at its
+            // own address, so cache-set and 4K-aliasing effects would separate the
+            // classes on x86-64 with no secret involved.
+            let inputs: Vec<(Class, Box<[u8; $set::SK_BYTES]>, [u8; 32])> = (0..samples())
+                .map(|_| {
+                    let cls = class(rng);
+                    let sk = match cls {
+                        Class::Left => &sk_a,
+                        Class::Right => &sk_b,
+                    };
+                    let rnd = rnd_for(sk, rng);
+                    (cls, Box::new(*sk), rnd)
+                })
+                .collect();
+            for (cls, sk, rnd) in &inputs {
+                // The production entry point, not the counting one.
+                runner.run_one(*cls, || $set::sign(&sk[..], &m, b"", rnd).unwrap());
+            }
         }
     };
-    // Each sample owns a heap copy of its key, allocated in sample order.
-    // With one fixed buffer per class, each class would always run at its
-    // own address, so cache-set and 4K-aliasing effects would separate the
-    // classes on x86-64 with no secret involved.
-    let inputs: Vec<(Class, Box<[u8; ml_dsa_65::SK_BYTES]>, [u8; 32])> = (0..samples())
-        .map(|_| {
-            let cls = class(rng);
-            let sk = match cls {
-                Class::Left => &sk_a,
-                Class::Right => &sk_b,
-            };
-            let rnd = rnd_for(sk, rng);
-            (cls, Box::new(*sk), rnd)
-        })
-        .collect();
-    for (cls, sk, rnd) in &inputs {
-        // The production entry point, not the counting one.
-        runner.run_one(*cls, || ml_dsa_65::sign(&sk[..], &m, b"", rnd).unwrap());
-    }
 }
+
+dsa_bench!(dsa_sign_key_a_vs_key_b, ml_dsa_65);
+dsa_bench!(dsa_87_sign_key_a_vs_key_b, ml_dsa_87);
 
 fn random_poly(rng: &mut BenchRng) -> NTTPoly {
     let mut coeffs = [KyberCoeff::zero(); KYBER_N];
@@ -325,13 +343,17 @@ fn hw_mul64_zero_vs_random_dit(runner: &mut CtRunner, rng: &mut BenchRng) {
 ctbench_main!(
     decaps_valid_vs_tampered_512,
     decaps_valid_vs_tampered_768,
+    decaps_valid_vs_tampered_1024,
     decaps_fixed_vs_random_message_512,
     decaps_fixed_vs_random_message_768,
+    decaps_fixed_vs_random_message_1024,
     encaps_fixed_vs_random_message_512,
     encaps_fixed_vs_random_message_768,
+    encaps_fixed_vs_random_message_1024,
     ntt_ct_mul_fixed_vs_random,
     modn_ct_ops_fixed_vs_random,
     dsa_sign_key_a_vs_key_b,
+    dsa_87_sign_key_a_vs_key_b,
     hw_mul64_zero_vs_random,
     hw_mul64_zero_vs_random_dit
 );

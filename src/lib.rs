@@ -3,14 +3,17 @@
 //! Optimised modular arithmetic and NTT for lattice cryptography: a
 //! compile-time-fixed-modulus scalar type, a constant-time layer whose
 //! arithmetic is proved correct in Coq, a Kyber-parameter NTT with an ARM64
-//! NEON backend, ML-KEM-512/768 (FIPS 203) in [`kem`], and pure ML-DSA-65
-//! (FIPS 204) in [`dsa`]. The Coq proofs cover the Kyber-parameter
-//! arithmetic and NTT only, not the ML-DSA NTT over q = 8380417.
+//! NEON backend, ML-KEM-512/768/1024 (FIPS 203) in [`kem`], pure ML-DSA-65
+//! and ML-DSA-87 (FIPS 204) in [`dsa`], and pure SLH-DSA-SHAKE-256s/f
+//! (FIPS 205) in [`slh`]. The NIST security category 5 sets are
+//! `kem::ml_kem_1024`, `dsa::ml_dsa_87` and the two in `slh`. The Coq proofs
+//! cover the Kyber-parameter arithmetic and NTT only, not the ML-DSA NTT
+//! over q = 8380417.
 //!
 //! The constant-time claims in this crate describe the shape of the code (no
 //! secret-dependent branch, memory access or division), measured with dudect
 //! and checked under Valgrind (`examples/ct_dudect.rs`,
-//! `examples/valgrind_ct.rs`). On AArch64 the ML-KEM and ML-DSA entry points
+//! `examples/valgrind_ct.rs`). On AArch64 the ML-KEM, ML-DSA and SLH-DSA entry points
 //! set `PSTATE.DIT`, because the multiplier's latency is operand-dependent
 //! without it; see [`dit`] and `README.md`, "Security".
 //!
@@ -61,17 +64,23 @@ pub use modn::ModN;
 pub use modn_ct::ConstantTimeOps;
 pub use ntt::{KyberCoeff, NTTPoly, KYBER_N, KYBER_Q};
 
-// Keccak-f[1600], SHA-3 and SHAKE (FIPS 202), shared by `kem` and `dsa`.
+// Keccak-f[1600], SHA-3 and SHAKE (FIPS 202), shared by `kem`, `dsa` and
+// `slh`.
 #[cfg(feature = "std")]
 mod keccak;
 
-// ML-KEM-512 and ML-KEM-768 (FIPS 203) key encapsulation.
+// ML-KEM-512, ML-KEM-768 and ML-KEM-1024 (FIPS 203) key encapsulation.
 #[cfg(feature = "std")]
 pub mod kem;
 
-// ML-DSA-65 (FIPS 204) signatures, pure ML-DSA only.
+// ML-DSA-65 and ML-DSA-87 (FIPS 204) signatures, pure ML-DSA only.
 #[cfg(feature = "std")]
 pub mod dsa;
+
+// SLH-DSA-SHAKE-256s and SLH-DSA-SHAKE-256f (FIPS 205) hash-based
+// signatures, pure SLH-DSA only.
+#[cfg(feature = "std")]
+pub mod slh;
 
 // WebAssembly bindings
 #[cfg(feature = "wasm")]

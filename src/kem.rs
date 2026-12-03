@@ -1,20 +1,22 @@
-//! ML-KEM (FIPS 203) as a library API: ML-KEM-512 and ML-KEM-768.
+//! ML-KEM (FIPS 203) as a library API: ML-KEM-512, ML-KEM-768 and
+//! ML-KEM-1024.
 //!
 //! This is the int16 path from `examples/kyber_benchmark.rs`: the NEON
 //! backend on aarch64 and the scalar mirror of the pqcrystals reference C
-//! elsewhere, with the inline Keccak. The two parameter sets share the code
-//! and differ only in the module rank k and the noise parameter η₁ (the
-//! compression widths du = 10 and dv = 4 are the same for both). The NIST
-//! ACVP vectors in `tests/kat/` validate both (see `tests/kem_kat.rs`).
+//! elsewhere, with the inline Keccak. The three parameter sets share the
+//! code and differ only in the module rank k, the noise parameter η₁ and the
+//! compression widths du and dv. The NIST ACVP vectors in `tests/kat/`
+//! validate all three (see `tests/kem_kat.rs`).
 //!
-//! | | [`ml_kem_512`] | [`ml_kem_768`] |
-//! |---|---:|---:|
-//! | NIST security category | 1 | 3 |
-//! | k, η₁ | 2, 3 | 3, 2 |
-//! | encapsulation key `ek` | 800 | 1184 |
-//! | decapsulation key `dk` | 1632 | 2400 |
-//! | ciphertext `c` | 768 | 1088 |
-//! | shared secret | 32 | 32 |
+//! | | [`ml_kem_512`] | [`ml_kem_768`] | [`ml_kem_1024`] |
+//! |---|---:|---:|---:|
+//! | NIST security category | 1 | 3 | 5 |
+//! | k, η₁ | 2, 3 | 3, 2 | 4, 2 |
+//! | du, dv | 10, 4 | 10, 4 | 11, 5 |
+//! | encapsulation key `ek` | 800 | 1184 | 1568 |
+//! | decapsulation key `dk` | 1632 | 2400 | 3168 |
+//! | ciphertext `c` | 768 | 1088 | 1568 |
+//! | shared secret | 32 | 32 | 32 |
 //!
 //! The deterministic `*_derand` functions take the randomness explicitly
 //! (FIPS 203 `ML-KEM.KeyGen_internal` and `ML-KEM.Encaps_internal`); the
@@ -103,7 +105,7 @@ macro_rules! parameter_set {
                     let mut ek = [0u8; EK_BYTES];
                     let mut dk = [0u8; DK_BYTES];
                     super::keygen_to_bytes::<$k>(d, z, &mut ek, &mut dk);
-                    super::scrub_stack();
+                    super::scrub_stack::<{ super::scrub_len($k) }>();
                     // ek, and the copy of ek ‖ H(ek) inside dk, are public.
                     super::declassify(&ek);
                     super::declassify(&dk[384 * $k..768 * $k + 64]);
@@ -143,7 +145,7 @@ macro_rules! parameter_set {
                 super::check_ek::<$k>(ek)?;
                 Ok(crate::dit::with_dit(|| {
                     let (ct, ss) = super::encaps_from_bytes::<$k>(ek, m);
-                    super::scrub_stack();
+                    super::scrub_stack::<{ super::scrub_len($k) }>();
                     // unwrap: the encoder produces exactly this length.
                     let c: [u8; CT_BYTES] = super::ct_to_bytes(&ct).try_into().unwrap();
                     super::declassify(&c);
@@ -162,7 +164,7 @@ macro_rules! parameter_set {
                 }
                 Ok(crate::dit::with_dit(|| {
                     let ss = super::decaps_from_bytes::<$k>(dk, c);
-                    super::scrub_stack();
+                    super::scrub_stack::<{ super::scrub_len($k) }>();
                     ss
                 }))
             }
@@ -182,6 +184,7 @@ macro_rules! parameter_set {
 
 parameter_set!(ml_kem_512, "ML-KEM-512", 2);
 parameter_set!(ml_kem_768, "ML-KEM-768", 3);
+parameter_set!(ml_kem_1024, "ML-KEM-1024", 4);
 
 #[cfg(feature = "getrandom")]
 fn os_random(buf: &mut [u8]) -> Result<(), KemError> {
@@ -193,22 +196,36 @@ fn os_random(buf: &mut [u8]) -> Result<(), KemError> {
 /// Called by the public entry points right after the KEM operation returns,
 /// from the same frame, so this function's buffer occupies the addresses the
 /// operation's frames just vacated: spilled registers, `.map()` temporaries,
-/// Keccak lanes, array copies the compiler chose to make. 32 KiB covers the
-/// deepest path (ML-KEM-768 decapsulation re-encrypting with a 9-polynomial
-/// matrix) with margin. The write is kept by an optimisation barrier.
+/// Keccak lanes, array copies the compiler chose to make. The write is kept
+/// by an optimisation barrier.
+///
+/// The deepest path of each parameter set is decapsulation, which
+/// re-encrypts with a k×k matrix. Measured on Apple M5 by painting the stack,
+/// from the stack pointer of the frame that calls this function, in the
+/// debug profile (where the frames are largest) it reaches about 39 KiB for
+/// ML-KEM-512, 50 KiB for ML-KEM-768 and 62 KiB for ML-KEM-1024; in the
+/// release profile ML-KEM-1024 reaches 40 KiB. [`scrub_len`] sizes the scrub
+/// per parameter set above the debug figure, so that the smaller sets do not
+/// pay for the largest. `tests/stack_scrub.rs` checks the coverage for every
+/// parameter set in both profiles.
 ///
 /// This is the `sodium_stackzero` approach and shares its limits: it reaches
 /// only the main stack of this thread, below this frame, and only memory, not
 /// registers that the OS or a signal handler may have saved elsewhere.
 #[inline(never)]
-fn scrub_stack() {
-    const BYTES: usize = 32 * 1024;
+fn scrub_stack<const BYTES: usize>() {
     let mut buf = core::mem::MaybeUninit::<[u8; BYTES]>::uninit();
     let p = buf.as_mut_ptr() as *mut u8;
     // SAFETY: `p` points to `BYTES` writable bytes owned by this frame.
     unsafe { core::ptr::write_bytes(p, 0, BYTES) };
     core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
     core::hint::black_box(p);
+}
+
+/// Bytes [`scrub_stack`] overwrites for module rank k: 48 KiB, 64 KiB and
+/// 80 KiB for ML-KEM-512, ML-KEM-768 and ML-KEM-1024.
+const fn scrub_len(k: usize) -> usize {
+    16 * 1024 * (k + 1)
 }
 
 // The three wrappers below hold the secret-bearing work of the entry points.
@@ -252,8 +269,36 @@ const fn dk_len(k: usize) -> usize {
     768 * k + 96
 }
 const fn ct_len(k: usize) -> usize {
-    320 * k + 128
+    u_len(k) * k + v_len(k)
 }
+/// du: 11 for ML-KEM-1024, 10 for ML-KEM-512 and ML-KEM-768.
+const fn du(k: usize) -> u32 {
+    if k == 4 {
+        11
+    } else {
+        10
+    }
+}
+/// dv: 5 for ML-KEM-1024, 4 for ML-KEM-512 and ML-KEM-768.
+const fn dv(k: usize) -> u32 {
+    if k == 4 {
+        5
+    } else {
+        4
+    }
+}
+/// Bytes of one compressed polynomial of u: 32·du.
+const fn u_len(k: usize) -> usize {
+    32 * du(k) as usize
+}
+/// Bytes of the compressed polynomial v: 32·dv.
+const fn v_len(k: usize) -> usize {
+    32 * dv(k) as usize
+}
+/// The largest [`u_len`] and [`v_len`] (ML-KEM-1024), which size the buffers
+/// of [`Ciphertext16`].
+const U_MAX: usize = 352;
+const V_MAX: usize = 160;
 /// η₁: 3 for ML-KEM-512, 2 for ML-KEM-768 and ML-KEM-1024.
 const fn eta1(k: usize) -> u32 {
     if k == 2 {
@@ -717,16 +762,19 @@ struct PublicKey16<const K: usize> {
     h_pk: [u8; 32],
 }
 
+/// The compressed ciphertext. The buffers have the ML-KEM-1024 sizes; a
+/// parameter set uses the first [`u_len`] and [`v_len`] bytes and leaves the
+/// rest zero.
 struct Ciphertext16<const K: usize> {
-    u_enc: [[u8; 320]; K],
-    v_enc: [u8; 128],
+    u_enc: [[u8; U_MAX]; K],
+    v_enc: [u8; V_MAX],
 }
 
 // ── FIPS 203 byte encodings ───────────────────────────────────────────────────
 //
 //   ek = ByteEncode12(t_hat) ‖ rho                     (384k + 32)
 //   dk = ByteEncode12(s_hat) ‖ ek ‖ H(ek) ‖ z          (768k + 96)
-//   c  = ByteEncode10(Compress10(u)) ‖ ByteEncode4(Compress4(v))     (320k + 128)
+//   c  = ByteEncode_du(Compress_du(u)) ‖ ByteEncode_dv(Compress_dv(v))   (32(du·k + dv))
 //
 // These are needed only at the external interface; the KEM keeps polynomials in
 // its own representation internally. They are what the ACVP known-answer tests
@@ -799,19 +847,20 @@ fn dk_from_bytes<const K: usize>(dk: &[u8]) -> SecretKey16<K> {
 fn ct_to_bytes<const K: usize>(ct: &Ciphertext16<K>) -> Vec<u8> {
     let mut out = Vec::with_capacity(ct_len(K));
     for u in &ct.u_enc {
-        out.extend_from_slice(u);
+        out.extend_from_slice(&u[..u_len(K)]);
     }
-    out.extend_from_slice(&ct.v_enc);
+    out.extend_from_slice(&ct.v_enc[..v_len(K)]);
     out
 }
 
 fn ct_from_bytes<const K: usize>(c: &[u8]) -> Ciphertext16<K> {
-    let mut u_enc = [[0u8; 320]; K];
+    let (ul, vl) = (u_len(K), v_len(K));
+    let mut u_enc = [[0u8; U_MAX]; K];
     for (i, u) in u_enc.iter_mut().enumerate() {
-        u.copy_from_slice(&c[320 * i..320 * (i + 1)]);
+        u[..ul].copy_from_slice(&c[ul * i..ul * (i + 1)]);
     }
-    let mut v_enc = [0u8; 128];
-    v_enc.copy_from_slice(&c[320 * K..]);
+    let mut v_enc = [0u8; V_MAX];
+    v_enc[..vl].copy_from_slice(&c[ul * K..]);
     Ciphertext16 { u_enc, v_enc }
 }
 
@@ -1129,9 +1178,10 @@ fn poly_to_bytes_i16(p: &Poly16, out: &mut [u8; 384]) {
 // Compression packs d-bit values back to back, little-endian within each byte.
 // Packing a bit at a time costs a read-modify-write of the same output byte on
 // every iteration: 2560 serially dependent memory operations for d=10, measured
-// at 3.6 µs, which was the most expensive operation in the KEM. The d=10 and d=4
-// cases used by Kyber-512 are handled a group at a time in registers instead,
-// as in pq-crystals/kyber: 4 coefficients into 5 bytes, or 2 into 1.
+// at 3.6 µs, which was the most expensive operation in the KEM. The four widths
+// ML-KEM uses are handled a group at a time in registers instead, as in
+// pq-crystals/kyber: for d=10, 4 coefficients into 5 bytes; for d=4, 2 into 1;
+// for d=11, 8 into 11; for d=5, 8 into 5.
 
 /// Round c·2^d / q into d bits, for a possibly-negative centred coefficient.
 ///
@@ -1140,7 +1190,7 @@ fn poly_to_bytes_i16(p: &Poly16, out: &mut [u8; 384]) {
 /// is a fixed-point multiply and shift, as in the pq-crystals reference after
 /// KyberSlash: a `/ q` here compiles to a variable-time divide on some
 /// targets and optimisation levels. `tests::compress_matches_division` checks
-/// the two d values ML-KEM-512/768 use against the division for every input.
+/// the four d values ML-KEM uses against the division for every input.
 #[inline(always)]
 fn compress_coeff(c: i16, d: u32) -> u16 {
     let q = KYBER_Q as i32;
@@ -1150,12 +1200,14 @@ fn compress_coeff(c: i16, d: u32) -> u16 {
     match d {
         10 => (((((t << 10) + 1665) * 1_290_167) >> 32) & 0x3ff) as u16,
         4 => (((((t << 4) + 1665) * 80_635) >> 28) & 0xf) as u16,
-        // Not used by ML-KEM-512/768; kept for the generic encoder.
+        11 => (((((t << 11) + 1664) * 645_084) >> 31) & 0x7ff) as u16,
+        5 => (((((t << 5) + 1664) * 40_318) >> 27) & 0x1f) as u16,
+        // Not used by any ML-KEM parameter set; kept for the generic encoder.
         _ => ((((t << d) + (q as u64 / 2)) / q as u64) & ((1u64 << d) - 1)) as u16,
     }
 }
 
-/// Bit-at-a-time reference packing, kept for `d` values outside Kyber-512's set
+/// Bit-at-a-time reference packing, kept for `d` values outside ML-KEM's set
 /// and as the oracle the equivalence test checks the fast paths against.
 fn poly_compress_i16_generic(p: &Poly16, d: u32, out: &mut [u8]) {
     let mut bit_pos = 0usize;
@@ -1188,6 +1240,28 @@ fn poly_compress_i16(p: &Poly16, d: u32, out: &mut [u8]) {
                 let t0 = compress_coeff(p[2 * i], 4);
                 let t1 = compress_coeff(p[2 * i + 1], 4);
                 out[i] = (t0 | (t1 << 4)) as u8;
+            }
+        }
+        11 => {
+            // 8 coefficients -> 88 bits -> 11 bytes
+            for i in 0..32 {
+                let mut acc = 0u128;
+                for k in 0..8 {
+                    acc |= (compress_coeff(p[8 * i + k], 11) as u128) << (11 * k);
+                }
+                out[11 * i..11 * i + 11].copy_from_slice(&acc.to_le_bytes()[..11]);
+                acc.zeroize();
+            }
+        }
+        5 => {
+            // 8 coefficients -> 40 bits -> 5 bytes
+            for i in 0..32 {
+                let mut acc = 0u64;
+                for k in 0..8 {
+                    acc |= (compress_coeff(p[8 * i + k], 5) as u64) << (5 * k);
+                }
+                out[5 * i..5 * i + 5].copy_from_slice(&acc.to_le_bytes()[..5]);
+                acc.zeroize();
             }
         }
         _ => poly_compress_i16_generic(p, d, out),
@@ -1231,6 +1305,28 @@ fn poly_decompress_i16(bytes: &[u8], d: u32) -> Poly16 {
             for i in 0..128 {
                 r[2 * i] = ((((bytes[i] & 15) as u32) * q + 8) >> 4) as i16;
                 r[2 * i + 1] = ((((bytes[i] >> 4) as u32) * q + 8) >> 4) as i16;
+            }
+        }
+        11 => {
+            for i in 0..32 {
+                let mut le = [0u8; 16];
+                le[..11].copy_from_slice(&bytes[11 * i..11 * i + 11]);
+                let acc = u128::from_le_bytes(le);
+                for k in 0..8 {
+                    let t = ((acc >> (11 * k)) & 0x7ff) as u32;
+                    r[8 * i + k] = ((t * q + 1024) >> 11) as i16;
+                }
+            }
+        }
+        5 => {
+            for i in 0..32 {
+                let mut le = [0u8; 8];
+                le[..5].copy_from_slice(&bytes[5 * i..5 * i + 5]);
+                let acc = u64::from_le_bytes(le);
+                for k in 0..8 {
+                    let t = ((acc >> (5 * k)) & 0x1f) as u32;
+                    r[8 * i + k] = ((t * q + 16) >> 5) as i16;
+                }
             }
         }
         _ => return poly_decompress_i16_generic(bytes, d),
@@ -1373,12 +1469,12 @@ fn encaps<const K: usize>(pk: &PublicKey16<K>, m: &[u8; 32]) -> (Ciphertext16<K>
     e2.zeroize();
     m_poly.zeroize();
 
-    let mut u_enc = [[0u8; 320]; K];
+    let mut u_enc = [[0u8; U_MAX]; K];
     for i in 0..K {
-        poly_compress_i16(&u_poly[i], 10, &mut u_enc[i]);
+        poly_compress_i16(&u_poly[i], du(K), &mut u_enc[i][..u_len(K)]);
     }
-    let mut v_enc = [0u8; 128];
-    poly_compress_i16(&v_poly, 4, &mut v_enc);
+    let mut v_enc = [0u8; V_MAX];
+    poly_compress_i16(&v_poly, dv(K), &mut v_enc[..v_len(K)]);
     // The uncompressed ciphertext carries more about r than the public
     // compressed one does.
     u_poly.zeroize();
@@ -1391,12 +1487,12 @@ fn encaps<const K: usize>(pk: &PublicKey16<K>, m: &[u8; 32]) -> (Ciphertext16<K>
 
 fn decaps<const K: usize>(sk: &SecretKey16<K>, ct: &Ciphertext16<K>) -> [u8; 32] {
     let u_hat: [Poly16; K] = std::array::from_fn(|i| {
-        let mut p = poly_decompress_i16(&ct.u_enc[i], 10);
+        let mut p = poly_decompress_i16(&ct.u_enc[i][..u_len(K)], du(K));
         ntt_i16(&mut p);
         poly_reduce_i16(&mut p);
         p
     });
-    let v_poly = poly_decompress_i16(&ct.v_enc, 4);
+    let v_poly = poly_decompress_i16(&ct.v_enc[..v_len(K)], dv(K));
 
     let mut su_hat = inner_product_i16(&sk.s_hat, &u_hat);
     poly_reduce_i16(&mut su_hat);
@@ -1456,7 +1552,7 @@ mod tests {
 
     #[test]
     fn compress_matches_division() {
-        for d in [10u32, 4] {
+        for d in [10u32, 4, 11, 5] {
             for c in -(KYBER_Q as i16) + 1..KYBER_Q as i16 {
                 assert_eq!(
                     compress_coeff(c, d),
@@ -1500,7 +1596,9 @@ mod tests {
             let (ct, k_real) = encaps(&sk.pk, &m);
             assert_eq!(decaps(&sk, &ct), k_real);
             let c = ct_to_bytes(&ct);
-            for pos in [0usize, 1, 7, 320 * K - 1, 320 * K, 320 * K + 127] {
+            let (ul, n) = (u_len(K) * K, ct_len(K));
+            assert_eq!(c.len(), n);
+            for pos in [0usize, 1, 7, ul - 1, ul, n - 1] {
                 for bit in 0..8 {
                     let mut c2 = c.clone();
                     c2[pos] ^= 1 << bit;
@@ -1514,5 +1612,29 @@ mod tests {
         }
         check::<2>();
         check::<3>();
+        check::<4>();
+    }
+
+    /// The grouped encoders against the bit-at-a-time one, and decompression
+    /// as the inverse of compression on its own outputs, for every width.
+    #[test]
+    fn compress_packing_matches_generic() {
+        let mut x = 0x2545_f491u32;
+        for d in [10u32, 4, 11, 5] {
+            let p: Poly16 = core::array::from_fn(|_| {
+                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                ((x >> 8) % 6657) as i16 - 3328
+            });
+            let n = 32 * d as usize;
+            let (mut fast, mut slow) = ([0u8; 352], [0u8; 352]);
+            poly_compress_i16(&p, d, &mut fast[..n]);
+            poly_compress_i16_generic(&p, d, &mut slow[..n]);
+            assert_eq!(fast, slow, "d = {d}");
+            let back = poly_decompress_i16(&fast[..n], d);
+            assert_eq!(back, poly_decompress_i16_generic(&fast[..n], d), "d = {d}");
+            let mut again = [0u8; 352];
+            poly_compress_i16(&back, d, &mut again[..n]);
+            assert_eq!(again, fast, "d = {d}: Compress(Decompress(y)) = y");
+        }
     }
 }

@@ -12,14 +12,21 @@
 //! key (ŝ, where every 12-bit value up to 4095 can appear, and z). The hash
 //! check still passes, so decapsulation runs on out-of-range coefficients;
 //! it must not panic (the fuzz build has overflow checks on) and must stay
-//! deterministic. A change to ek or H(ek) inside dk must be refused.
+//! deterministic. A change to ek or H(ek) inside dk must be refused, unless
+//! the stored hash is still the hash of the stored ek.
 
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use moduletto::kem::{ml_kem_512, ml_kem_768, KemError};
+use moduletto::kem::{ml_kem_1024, ml_kem_512, ml_kem_768, KemError};
 use sha3::digest::{ExtendableOutput, Update, XofReader};
 use std::sync::OnceLock;
+
+/// SHA3-256, independent of the crate's own Keccak.
+fn h(m: &[u8]) -> [u8; 32] {
+    use sha3::Digest;
+    sha3::Sha3_256::digest(m).into()
+}
 
 fn j(z: &[u8], c: &[u8]) -> [u8; 32] {
     let mut h = sha3::Shake256::default();
@@ -89,18 +96,28 @@ macro_rules! target {
             assert_eq!(a, f.ss);
         }
 
-        // The input spliced into ek ‖ H(ek): refused unless nothing changed.
+        // The input spliced into ek ‖ H(ek): refused unless the stored hash
+        // is the hash of the stored ek (FIPS 203 section 7.3, hash check).
+        // The fuzzer can produce such a pair with ek changed: its compare
+        // tracing shows it the hash the library computed. That key is valid,
+        // so it must decapsulate, and deterministically.
         let dk = splice(&f.dk, 384 * $k..DK_BYTES - 32, data);
         let got = $set::decaps(&dk, &f.c);
+        let consistent = h(&dk[384 * $k..DK_BYTES - 64]) == dk[DK_BYTES - 64..DK_BYTES - 32];
         if dk == f.dk.as_slice() {
+            assert!(consistent);
             assert_eq!(got, Ok(f.ss));
+        } else if consistent {
+            assert!(got.is_ok(), "a key that passes the hash check was refused");
+            assert_eq!(
+                $set::decaps(&dk, &f.c),
+                got,
+                "decapsulation is not deterministic"
+            );
         } else {
             assert_eq!(got, Err(KemError::InvalidKey));
         }
-        assert_eq!(
-            $set::check_decapsulation_key(&dk).is_ok(),
-            dk == f.dk.as_slice()
-        );
+        assert_eq!($set::check_decapsulation_key(&dk).is_ok(), consistent);
 
         // The whole input as a decapsulation key.
         if data.len() != DK_BYTES {
@@ -113,4 +130,5 @@ macro_rules! target {
 fuzz_target!(|data: &[u8]| {
     target!(ml_kem_512, 2, data);
     target!(ml_kem_768, 3, data);
+    target!(ml_kem_1024, 4, data);
 });

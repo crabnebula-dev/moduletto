@@ -1,4 +1,4 @@
-// Regenerates the ML-KEM and ML-DSA known-answer files in this directory from
+// Regenerates the ML-KEM, ML-DSA and SLH-DSA known-answer files in this directory from
 // a checkout of https://github.com/usnistgov/ACVP-Server (gen-val/json-files).
 // Usage: node tests/kat/extract.mjs <ACVP-Server checkout> <commit>
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -46,7 +46,7 @@ function keyChecks() {
     '#   ekcheck <set> <tcId> <pass|fail> <ek>',
     '#   dkcheck <set> <tcId> <pass|fail> <dk>',
   ];
-  for (const set of ['ML-KEM-512', 'ML-KEM-768']) {
+  for (const set of ['ML-KEM-512', 'ML-KEM-768', 'ML-KEM-1024']) {
     for (const t of groups(encDec, set, 'encapsulationKeyCheck').flatMap((g) => g.tests))
       lines.push(`ekcheck ${set} ${t.tcId} ${t.testPassed ? 'pass' : 'fail'} ${t.ek}`);
     for (const t of groups(encDec, set, 'decapsulationKeyCheck').flatMap((g) => g.tests))
@@ -56,18 +56,19 @@ function keyChecks() {
 }
 
 writeFileSync(path.join(here, 'ml_kem_768_fips203.txt'), kats('ML-KEM-768'));
+writeFileSync(path.join(here, 'ml_kem_1024_fips203.txt'), kats('ML-KEM-1024'));
 writeFileSync(path.join(here, 'ml_kem_keycheck_fips203.txt'), keyChecks());
 // The 512 file predates this script; compare instead of overwriting.
 const old = readFileSync(path.join(here, 'ml_kem_512_fips203.txt'), 'utf8').split('\n').filter((l) => l && !l.startsWith('#'));
 const fresh = kats('ML-KEM-512').split('\n').filter((l) => l && !l.startsWith('#'));
 console.log('ML-KEM-512 records match the committed file:', JSON.stringify(old) === JSON.stringify(fresh));
 
-// ML-DSA-65 (FIPS 204). Pure ML-DSA only: the HashML-DSA groups (preHash) are
+// ML-DSA-65 and ML-DSA-87 (FIPS 204). Pure ML-DSA only: the HashML-DSA groups (preHash) are
 // skipped. Empty byte strings are written as '-' so every field is one token.
 const dsaKeyGen = load('ML-DSA-keyGen-FIPS204');
 const dsaSigGen = load('ML-DSA-sigGen-FIPS204');
 const dsaSigVer = load('ML-DSA-sigVer-FIPS204');
-const DSA = 'ML-DSA-65';
+let DSA;
 const hex = (s) => (s === '' ? '-' : s);
 const ZERO_RND = '00'.repeat(32);
 
@@ -167,6 +168,92 @@ function dsaSigVerKats() {
   return [...head, skipNote(skipped), ...lines].join('\n') + '\n';
 }
 
-writeFileSync(path.join(here, 'ml_dsa_65_keygen_fips204.txt'), dsaKeyGenKats());
-writeFileSync(path.join(here, 'ml_dsa_65_siggen_fips204.txt'), dsaSigGenKats());
-writeFileSync(path.join(here, 'ml_dsa_65_sigver_fips204.txt'), dsaSigVerKats());
+for (const set of ['ML-DSA-65', 'ML-DSA-87']) {
+  DSA = set;
+  const stem = set.toLowerCase().replaceAll('-', '_');
+  writeFileSync(path.join(here, `${stem}_keygen_fips204.txt`), dsaKeyGenKats());
+  writeFileSync(path.join(here, `${stem}_siggen_fips204.txt`), dsaSigGenKats());
+  writeFileSync(path.join(here, `${stem}_sigver_fips204.txt`), dsaSigVerKats());
+}
+
+// SLH-DSA-SHAKE-256s and SLH-DSA-SHAKE-256f (FIPS 205). Pure SLH-DSA only:
+// the HashSLH-DSA groups (preHash) are skipped, as are the SHA2 parameter
+// sets, which the crate does not provide.
+const slhKeyGen = load('SLH-DSA-keyGen-FIPS205');
+const slhSigGen = load('SLH-DSA-sigGen-FIPS205');
+const slhSigVer = load('SLH-DSA-sigVer-FIPS205');
+
+// external (pure SLH-DSA, Algorithms 22 and 24, msg = M) or internal
+// (Algorithms 19 and 20, msg = M'). Returns undefined for HashSLH-DSA.
+function slhInterface(g) {
+  if (g.signatureInterface === 'external') return g.preHash === 'pure' ? 'external' : undefined;
+  return 'internal';
+}
+
+function slhKats(set) {
+  const split = (j) => {
+    const kept = [];
+    const skipped = [];
+    for (const g of j.testGroups.filter((g) => g.parameterSet === set)) {
+      for (const t of g.tests) if (t.deferred) throw new Error(`deferred test tg${g.tgId} tc${t.tcId}`);
+      (slhInterface(g) === undefined ? skipped : kept).push(g);
+    }
+    return { kept, skipped };
+  };
+  const lines = [];
+  const counts = {};
+  const bump = (k) => { counts[k] = (counts[k] ?? 0) + 1; };
+  for (const g of slhKeyGen.testGroups.filter((g) => g.parameterSet === set)) {
+    for (const t of g.tests) {
+      lines.push(`keygen ${t.tcId} ${t.skSeed} ${t.skPrf} ${t.pkSeed} ${t.pk} ${t.sk}`);
+      bump('keygen');
+    }
+  }
+  const gen = split(slhSigGen);
+  for (const g of gen.kept) {
+    const iface = slhInterface(g);
+    const mode = g.deterministic ? 'det' : 'hedged';
+    for (const t of g.tests) {
+      const ctx = iface === 'external' ? hex(t.context) : '-';
+      const rnd = g.deterministic ? '-' : t.additionalRandomness;
+      lines.push(`sign ${t.tcId} ${iface} ${mode} ${ctx} ${hex(t.message)} ${rnd} ${t.pk} ${t.sk} ${t.signature}`);
+      bump(`sign/${iface}/${mode}`);
+    }
+  }
+  const ver = split(slhSigVer);
+  for (const g of ver.kept) {
+    const iface = slhInterface(g);
+    for (const t of g.tests) {
+      const ctx = iface === 'external' ? hex(t.context) : '-';
+      const verdict = t.testPassed ? 'pass' : 'fail';
+      lines.push(`verify ${t.tcId} ${iface} ${verdict} ${ctx} ${hex(t.message)} ${t.pk} ${t.signature} ${t.reason}`);
+      bump(`verify/${iface}/${verdict}`);
+    }
+  }
+  const tgs = (name, gs) => `${name} ${gs.map((g) => `tg${g.tgId}`).join(', ') || 'none'}`;
+  const skipped = [...gen.skipped, ...ver.skipped];
+  const head = [
+    `# ${set} known-answer tests (FIPS 205)`,
+    '# Source: NIST ACVP-Server, gen-val/json-files/SLH-DSA-{keyGen,sigGen,sigVer}-FIPS205',
+    `#   https://github.com/usnistgov/ACVP-Server (commit ${commit})`,
+    '# Extracted verbatim by tests/kat/extract.mjs. One record per line:',
+    '#   keygen <tcId> <SK.seed> <SK.prf> <PK.seed> <pk> <sk>   (slh_keygen_internal, Algorithm 18)',
+    '#   sign <tcId> <interface> <det|hedged> <ctx> <msg> <addrnd> <pk> <sk> <sig>',
+    '#   verify <tcId> <interface> <pass|fail> <ctx> <msg> <pk> <sig> <reason...>',
+    '#     interface external: slh_sign / slh_verify (Algorithms 22 and 24), msg is M',
+    '#     interface internal: slh_sign_internal / slh_verify_internal (Algorithms 19 and 20),',
+    "#                         msg is M', ctx is -",
+    '#     det: no addrnd (Algorithm 19 line 2 substitutes PK.seed), written as -',
+    '#     reason: the ACVP reason text, verbatim, to the end of the line',
+    '#     - stands for the empty byte string',
+    `# counts: ${Object.entries(counts).map(([k, n]) => `${k}=${n}`).join(' ')}`,
+    `# Skipped: HashSLH-DSA (preHash) groups ${tgs('sigGen', gen.skipped)}; ${tgs('sigVer', ver.skipped)}; ` +
+      `${skipped.reduce((n, g) => n + g.tests.length, 0)} cases (out of scope)`,
+  ];
+  return [...head, ...lines].join('\n') + '\n';
+}
+
+for (const set of ['SLH-DSA-SHAKE-256s', 'SLH-DSA-SHAKE-256f']) {
+  const stem = set.toLowerCase().replaceAll('-', '_');
+  writeFileSync(path.join(here, `${stem}_fips205.txt`), slhKats(set));
+}
