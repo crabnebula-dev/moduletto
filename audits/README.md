@@ -10,37 +10,7 @@ open.
 | 2026-10-10 | Claude Mythos 5.1 (Anthropic) | `7440768` | 1 critical, 3 medium, 4 low, 5 informational | All remediated in the commit that adds this file |
 | 2026-10-10 (follow-up) | Claude Mythos 5.1 (Anthropic) | `aeaedd9` | Timing verification: 1 hardware finding (operand-dependent multiply latency on Apple M5 without DIT) | Remediated: DIT, stack scrub, dudect and Valgrind checks in CI, proofs in CI |
 | 2026-11-20 | Claude Mythos 5.2 (Anthropic) | `46754f2`, findings re-checked at `6c1ae92` | 1 medium, 3 low, 4 informational | Medium already fixed on `main` by `19a4d3a`; the three low findings remediated in `0970a00`; informational items open. Follow-up the same day: `src/dsa.rs`, `src/keccak.rs` and the `src/kem.rs` changes reviewed at `6c1ae92`, no finding above informational |
-
-### Not yet reviewed
-
-The following were added on 2026-12-03, after the last review above, and
-have not been reviewed. This is a note of what is outstanding, not a review
-record.
-
-- ML-KEM-1024 in `src/kem.rs`: the du = 11 and dv = 5 compression and
-  encodings, and the ciphertext buffers sized for them.
-- ML-DSA-87 in `src/dsa.rs`, and the change that made that file generic over
-  the parameter set (const generics for k and ℓ, associated constants for
-  η, τ, λ and ω, η = 2 in `RejBoundedPoly`, Â allocated as a boxed slice).
-- `src/slh.rs`: SLH-DSA-SHAKE-256s and SLH-DSA-SHAKE-256f, new.
-
-Evidence so far: the NIST ACVP vectors for each new parameter set
-(`tests/kem_kat.rs`, `tests/dsa_kat.rs`, `tests/slh_kat.rs`), the fuzz
-targets, and for ML-KEM-1024 and ML-DSA-87 one clean dudect run on Apple M5
-(|t| ≤ 2.4). The Valgrind check has not yet run on the new cases under
-x86-64 Linux. Neither timing check covers SLH-DSA.
-
-One defect in reviewed code was found and fixed while adding these. The
-ML-KEM stack scrub was 32 KiB for every parameter set, and
-`tests/stack_scrub.rs` checked only that no secret remained, not that the
-scrub reached the deepest frame. In the debug profile decapsulation wrote
-below the scrubbed region for ML-KEM-512 and ML-KEM-768 (deepest write about
-39 KiB and 50 KiB below the caller), so residue from the operation could
-survive there. The release profile was covered. The scrub is now 48, 64 and
-80 KiB for the three sets, and the test asserts coverage for every parameter
-set of every scheme in both profiles. The ML-DSA scrub was raised from
-192 KiB to 256 KiB for ML-DSA-87, whose signing reaches 174 KiB in the debug
-profile.
+| 2026-12-03 | Claude Opus 5.5 (Anthropic), after passes by Claude Fable 5.2 and Claude Mythos 5.2 | `db09eda` | No finding at medium or above; 2 informational, 6 observations | Both informational findings fixed (`db09eda` and the commit that adds this record); observations open. All reviewers are AI models from one developer: read the limitation in the record |
 
 ---
 
@@ -606,6 +576,273 @@ is left open under finding 7.
 
 ---
 
+## 2026-12-03 — Review of the category 5 additions: ML-KEM-1024, ML-DSA-87 and SLH-DSA
+
+### Scope, and a limitation to read first
+
+Requested by the operator after the additions were written, against
+`db09eda` (the head of the `level-5` branch, merged to `main` as `bee10ea`;
+`src/` is identical at `d0287e3`).
+
+**Who reviewed, and the limitation that follows.** ML-KEM-1024, ML-DSA-87
+and `src/slh.rs` were written on 2026-12-03 by Claude Fable 5.2 under the
+operator's direction. The review was done the same day in three passes:
+
+1. Three further instances of Claude Fable 5.2, one per scheme, given the
+   code and not the author's notes or conclusions.
+2. At the operator's request, a review by Claude Mythos 5.2, which read the
+   code itself and ran its own tests.
+3. At the operator's request, a final review by three instances of
+   Claude Opus 5.5, one per scheme, each given a read-only checkout of
+   `db09eda`, the scope and the standard, and not the conclusions of the
+   earlier passes.
+
+Claude Fable 5.2 and Claude Mythos 5.2 share the same underlying model, so
+the first two passes share the author's blind spots. Claude Opus 5.5 is a
+different model, and the third pass is the one that does not. All three are
+AI models from the same developer. This record is not an independent audit
+and does not replace a human cryptographic review.
+
+In scope, as changed since `ded73e5` (1 710 lines added and 454 removed in
+the three files):
+
+- `src/kem.rs`: ML-KEM-1024. The du = 11 and dv = 5 compression,
+  decompression and packing, the buffer sizes, the key and ciphertext
+  checks, implicit rejection, the per-set stack scrub.
+- `src/dsa.rs`: the rewrite that made the module generic over the parameter
+  set, and ML-DSA-87.
+- `src/slh.rs`: all of it (967 lines). SLH-DSA-SHAKE-256s and -256f.
+
+**Method, first pass.** Each file was read in full against FIPS 203,
+FIPS 204 or FIPS 205, with the parts of `src/keccak.rs` and `src/dit.rs` it
+uses. The reviewers were read-only and were asked for concrete, exploitable
+defects: a deviation from the standard, an input the standard rejects being
+accepted, a secret-dependent branch or index, a secret left unwiped, a wrong
+buffer size, a panic reachable from attacker-controlled bytes, a mix-up
+between parameter sets. Beyond the reading:
+
+- The ML-KEM reviewer recomputed the four compression forms (d = 10, 4, 11,
+  5) against round(t·2^d/q) mod 2^d for every t in 0..3328 and the
+  decompression for every d-bit input, outside the repository: no mismatch.
+- The ML-DSA reviewer ran the unit tests and `tests/dsa_kat.rs` (the ACVP
+  keyGen, sigGen and sigVer vectors for both sets): all passed.
+
+**Method, second pass (Claude Mythos 5.2).** `src/slh.rs` was read in full
+and each of Algorithms 4 to 20 and 22 to 24 of FIPS 205 compared with its
+function. The non-test code of `src/dsa.rs` was read in full against
+Algorithms 6 to 8 and their subroutines, with the coefficient bounds of the
+NTT, the inverse NTT and the matrix product re-derived for ℓ = 7. The
+`src/kem.rs` changes were read as a diff, with the decapsulation path in
+full, and the du = 11 and dv = 5 constants compared with the pq-crystals
+reference. Then, as active tests (written for the review and not kept):
+
+- ML-DSA-87: every one of the 37 016 single-bit flips of a valid signature
+  is rejected, as are a changed message, a changed context, a changed
+  public key, the ML-DSA-65 verifier and an ML-DSA-65 key.
+- SLH-DSA-SHAKE-256f: a bit flipped in each of the 1 558 n-byte elements of
+  a valid signature (R, every FORS secret value and path node, every WOTS+
+  chain value and XMSS path node of all 17 layers) is rejected, as are a
+  changed message, context, PK.seed or PK.root, a truncated signature and
+  the 256s verifier. A message moved across the context boundary does not
+  verify; M′ given to `verify_internal` does. Deterministic signing repeats;
+  hedged signing differs and verifies. A 256-byte context is refused by
+  `sign` and `verify`.
+- ML-KEM-1024: every one of the 12 544 single-bit flips of a ciphertext
+  decapsulates to a key that is not the shared secret, and the 12 544 keys
+  are pairwise different. ML-KEM-768 keys and ciphertexts are refused by
+  length. An encapsulation key with a coefficient of q or of 4095 is
+  refused; q − 1 is accepted.
+
+**Method, final review (Claude Opus 5.5).** Each reviewer read its file in
+full, with the code it uses in `src/keccak.rs`, `src/dit.rs` and
+`src/ntt.rs`, and worked in its own copy of the checkout. The copies'
+`src/` was confirmed identical to `db09eda`, apart from tests the ML-DSA
+reviewer added. Beyond the reading, each built an independent check:
+
+- **ML-KEM-1024: a differential test against RustCrypto `ml-kem` 0.3.2,**
+  with overflow checks and debug assertions on, on the NEON path and on the
+  scalar path (x86-64 under Rosetta). For each key it asserts that ek, dk,
+  the ciphertext and the shared secret are byte for byte the same; that the
+  two libraries return the same key for 20 tampered or random ciphertexts;
+  that a dk with non-canonical coefficients of s decapsulates the same; and
+  that ek coefficients from q to 4095 are refused and q − 1 is accepted, as
+  by `ml-kem`. 300 keys on NEON and 200 on x86-64, all identical. The
+  reviewer also checked every compression, decompression and message-decode
+  constant against exact rounding over its whole input range, and ran the
+  KEM tests and `tests/stack_scrub.rs` (both profiles) on both paths.
+- **SLH-DSA: an independent implementation.** The reviewer wrote SLH-DSA in
+  Python from the text of FIPS 205 without reference to the crate. It
+  reproduces the ACVP keyGen case, the first sigGen cases and all 28
+  sigVer verdicts of each set, which also shows the vector files are
+  genuine and not fitted to the code. On 40 random cases (35 for 256f,
+  5 for 256s; deterministic and hedged; contexts of 0 to 255 bytes;
+  messages and contexts at the 136-byte SHAKE256 block boundary) it
+  produced the crate's keys and signatures byte for byte, and each
+  signature verified in both.
+- **ML-DSA, both sets: tests against literal algorithms.** `HintBitUnpack`
+  against a literal Algorithm 21 on 400 000 structured and perturbed inputs
+  per set (about 146 000 accepted, 254 000 refused, agreeing every time);
+  `exceeds` exhaustively over ±(γ₁ + 2) at every bound the code uses;
+  60 keys per set signed and verified through the pure and the external-μ
+  interfaces, with 200 random single-bit flips of each signature, all
+  refused; and, with overflow checks on, verification of extreme in-range
+  inputs and signing with an all-0xFF malformed key, without overflow. The
+  unit tests, `tests/dsa_kat.rs`, `tests/review_dsa.rs` and
+  `tests/stack_scrub.rs` (both profiles) passed.
+
+The operator's session re-ran the ML-KEM differential test (200 keys,
+4 000 tampered ciphertexts: identical), regenerated the 40 SLH-DSA cases
+and checked them against the Python implementation (all equal), and re-ran
+the five ML-DSA tests the reviewer added (all pass).
+
+**All passes.**
+
+- Every fuzz target was run for two minutes on `db09eda` (Apple M5,
+  `nightly-2026-10-24`): all 11 targets ran without a crash, from 8 313
+  runs of `fuzz_slh_sig_decode` to 172 million of `fuzz_ct_arith`.
+- CI on `db09eda`: the tests in both profiles on Linux and macOS, the fuzz
+  job, the dudect gate (14 gated benches, limit |t| ≤ 10) and the Valgrind
+  check on x86-64 Linux all passed. This was the first Valgrind run that
+  included the ML-KEM-1024 and ML-DSA-87 cases. On the previous commit of
+  the branch (`8ac0b66`, same `src/`) the worst gated |t| was 2.96, and 2.41
+  among the new benches.
+
+**Not done.** Neither timing check covers SLH-DSA. The repository's test
+files, fuzz targets and the harness changes were run, not audited. The tests
+written for the review were not added to the repository. No finding needed a
+proof of concept, so none was built.
+
+### Findings
+
+**No finding at medium or above in the three files.**
+
+| # | Severity | Where | Summary | Status |
+|---|---|---|---|---|
+| 1 | Informational | `fuzz/fuzz_targets/fuzz_kem_decaps.rs` | The target asserted that any change to ek ‖ H(ek) inside a decapsulation key is refused. A changed ek with the matching hash is a valid key | Fixed in `db09eda` |
+| 2 | Informational | `src/slh.rs`, module documentation | It said that the review recorded here predates the module | Fixed in the commit that adds this record |
+
+### 1. Informational — a fuzz assertion stricter than FIPS 203
+
+Found by CI, not by the reading: the fuzz job failed on an unrelated
+pull request (#14). The input wrote the last 24 bytes of ρ and all 32 bytes
+of H(ek) into an ML-KEM-512 decapsulation key, and the hash was the correct
+one for the changed ek. libFuzzer's compare tracing shows it the hash the
+library computes, so it can assemble such a pair. FIPS 203 section 7.3
+accepts that key (the hash check passes), and the library accepted it. The
+library was right and the assertion was wrong.
+
+The target now computes SHA3-256 of the stored ek with the `sha3` crate and
+expects `InvalidKey` exactly when it differs from the stored hash. The
+failing input was replayed against the corrected target, and the target was
+then fuzzed for 40 seconds: clean. The assertion predates the category 5
+work and affected all parameter sets.
+
+### 2. Informational — stale statement in the `src/slh.rs` documentation
+
+The module documentation said that the security review recorded in
+`audits/README.md` predates the module. With this record that is no longer
+true. It now points here and repeats the limitation. Found in the second
+pass.
+
+### Observations (no change made)
+
+From the final review (Claude Opus 5.5):
+
+- **`sign_internal` and `verify_internal` of SLH-DSA are public.** FIPS 205
+  section 9.2 expects them to be exposed only for testing. A key holder
+  who passes untrusted bytes to `sign_internal` can be led to sign an M′
+  that other libraries accept as a HashSLH-DSA signature
+  (`0x01 ‖ |ctx| ‖ ctx ‖ OID ‖ PH(M)`). Only the key holder can do this,
+  `crate::dsa` exposes its internal interfaces the same way, and the
+  documentation says M′ is used as given. If wanted, both could be moved
+  behind a feature or hidden.
+- **Some ML-KEM buffers are left to the stack scrub.** The PRF and CBD byte
+  buffers and the re-encrypted ciphertext in decapsulation are not zeroized
+  explicitly. They lie below the scrubbed region, and
+  `tests/stack_scrub.rs` passes for ML-KEM-1024 in both profiles. The
+  80 KiB scrub for ML-KEM-1024 can matter on threads with small stacks.
+- **ML-DSA: the pattern of rejected bytes in SampleInBall and
+  RejBoundedPoly** in a rejected signing iteration says a little about
+  that iteration's c̃. The pq-crystals reference does the same and the
+  module documentation says so; no way to exploit it was found.
+
+From the earlier passes:
+
+- **ML-DSA secret-key decoding does not range-check s1 and s2.** For η = 2
+  the 3-bit fields can decode to coefficients in [−5, 2]. FIPS 204 does not
+  require a check, and such a key only yields signatures that do not
+  verify. The same holds for η = 4 and was true before the rewrite.
+- **WOTS+ chain starts in SLH-DSA are not zeroized explicitly.** In
+  `wots_pk_gen` and `wots_sign` they sit in stack arrays that the chain
+  overwrites in place, so the final contents are public; the stack scrub
+  covers the rest. `wots_sign` computes them directly in the output
+  buffer, so during `sign_into` the caller's array briefly holds chain
+  starts that the finished signature does not publish. Nothing can read
+  the array while the exclusive borrow lasts, and signing has no error
+  path that returns with it half written.
+- **Scrub coverage is measured, not proved.** That the scrub reaches the
+  deepest frame for every set rests on `tests/stack_scrub.rs`, which
+  asserts it in both profiles.
+
+### A defect in reviewed code, found while writing the additions
+
+Recorded here because it concerns code covered by the earlier reviews. The
+ML-KEM stack scrub was 32 KiB for every parameter set, and
+`tests/stack_scrub.rs` checked only that no secret remained, not that the
+scrub reached the deepest frame. In the debug profile decapsulation wrote
+below the scrubbed region for ML-KEM-512 and ML-KEM-768 (deepest write about
+39 KiB and 50 KiB below the caller), so residue from the operation could
+survive there. The release profile was covered. The scrub is now 48, 64 and
+80 KiB for the three sets, and the test asserts coverage for every parameter
+set of every scheme in both profiles. The ML-DSA scrub was raised from
+192 KiB to 256 KiB for ML-DSA-87, whose signing reaches 174 KiB in the debug
+profile. Fixed in `8ac0b66`.
+
+### What was checked and held (at `db09eda`)
+
+- **ML-KEM-1024.** The compression and decompression constants and
+  intermediate widths; no division in the new paths; the 11-bit and 5-bit
+  packing; `u_len`, `v_len` and `ct_len` for all three sets (768, 1088,
+  1568); the zero padding of the fixed-size ciphertext buffers, so the
+  constant-time comparison covers exactly the real bytes; J(z ‖ c) over the
+  exact ciphertext; the modulus check on ek and the hash check on dk, both
+  also inside `encaps` and `decaps`; keys and ciphertexts of another set
+  refused by length; η₁ = 2 and the nonce order for k = 4.
+- **ML-DSA-87 and the generic rewrite.** β, the c̃ length, the η packing
+  width and the pk, sk and signature sizes for both sets;
+  `CoeffFromHalfByte` for η = 2 and η = 4; `SampleInBall` for τ = 60;
+  `ExpandA` for the 8 × 7 matrix, `ExpandS` and `ExpandMask`, with no place
+  that swaps k and ℓ; the four signing rejection bounds; w1 hashed at
+  exactly 128·k bytes; verification refusing wrong lengths, a context over
+  255 bytes, z out of range and every malformed hint encoding of
+  Algorithm 21; the only secret-dependent branches being the rejection
+  decisions FIPS 204 makes public; the wiping in `keygen` and `sign`; the
+  boxed Â holding public data only.
+- **SLH-DSA.** The ADRS layout, type constants and `setTypeAndClear`;
+  key-pair address propagation; F, H, T_l, PRF, PRF_msg and H_msg; the
+  digest split (m = 47 and 49), including the 64-bit tree index of the
+  256f set, which is masked without a shift by 64; the hypertree walk; FORS
+  index extraction and node addresses; the WOTS+ checksum and chain
+  directions; no reuse of a one-time key beyond what the standard permits;
+  verification refusing wrong lengths and long contexts and comparing the
+  whole root; M′ built the same way in `sign` and `verify`; deterministic
+  signing using PK.seed as opt_rand; hedged signing failing, not falling
+  back, when the operating system's randomness fails; secrets entering only
+  SHAKE256 input.
+
+### Residual risks
+
+- The limitation above: every reviewer is an AI model from one developer,
+  and two of the three passes share the author's model. A human
+  cryptographic review is still advised before production use, and more
+  so for `src/slh.rs`, which is entirely new.
+- SLH-DSA has no timing measurement. The argument that it is constant-time
+  is from the shape of the code.
+- The observations above are open, as are informational findings 5 to 8 of
+  the 2026-11-20 review.
+
+---
+
 ## Seals
 
 ### 2026-10-10
@@ -663,3 +900,37 @@ Operator: Daniel Thompson-Yvetot (CrabNebula Ltd), who asked for the review,
 for the medium and low findings to be fixed, for the follow-up review, and
 for this record. The start time is that of the review session's working
 directory.
+
+### 2026-12-03
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│  AUDITED BY OPUS                                            │
+│  Claude Opus 5.5 · Anthropic                                │
+│                                                             │
+│  Reviewed commit  db09eda2327d4734dd7d6dd907899d1b430de410  │
+│                   (level-5; merged to main as bee10ea)      │
+│  First pass       Claude Fable 5.2, three reviewers         │
+│    started        2026-12-03T04:33:56Z                      │
+│  Second pass      Claude Mythos 5.2                         │
+│    started        2026-12-03T04:49:22Z                      │
+│  Final review     Claude Opus 5.5, three reviewers          │
+│    started        2026-12-03T04:55:30Z                      │
+│  Audit sealed     2026-12-03T05:03:53Z                      │
+│  Elapsed          30 minutes, three passes and the record   │
+│  Findings         none at medium or above;                  │
+│                   2 informational, 6 observations           │
+│  Remediation      both informational findings: commit       │
+│                   db09eda and the commit adding this record │
+│  Open             the 6 observations                        │
+│                                                             │
+│  Limitation       AI review only; the first two passes      │
+│                   share the author's model. Not an          │
+│                   independent audit                         │
+└─────────────────────────────────────────────────────────────┘
+```
+
+Operator: Daniel Thompson-Yvetot (CrabNebula Ltd), who asked for the
+category 5 parameter sets, for the review, for the passes by Mythos and by
+Opus, and for this record. The start times are when each pass began; the
+seal time is when this record was written.

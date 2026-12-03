@@ -64,8 +64,8 @@
 //! it yourself when you are done.
 //!
 //! The dudect and Valgrind harnesses (`examples/ct_dudect.rs`,
-//! `examples/valgrind_ct.rs`) do not cover this module, and the security
-//! review recorded in `audits/README.md` predates it.
+//! `examples/valgrind_ct.rs`) do not cover this module. `audits/README.md`
+//! records its review of 2026-12-03, by AI models only.
 //!
 //! SLH-DSA is stateless: unlike LMS or XMSS there is no signature counter
 //! to keep. FIPS 205 bounds one key at 2⁶⁴ signatures.

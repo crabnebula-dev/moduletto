@@ -203,8 +203,10 @@ sigVer cases, 24 of them negative. The HashSLH-DSA groups are skipped.
   ```
 - **Reviews.** Security reviews and their remediation are recorded in
   [audits/](audits/). The category 5 additions of 2026-12-03 (ML-KEM-1024,
-  ML-DSA-87 and the whole of `src/slh.rs`) are later than the last review
-  recorded there and have not been reviewed. Report vulnerabilities as described in
+  ML-DSA-87 and the whole of `src/slh.rs`) were reviewed on
+  2026-12-03 in three passes by AI models (Claude Fable 5.2, Claude
+  Mythos 5.2 and Claude Opus 5.5), with no finding at medium or above. That
+  is not an independent audit. Report vulnerabilities as described in
   [SECURITY.md](SECURITY.md).
 
 ## Conformance
