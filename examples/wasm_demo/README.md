@@ -39,6 +39,8 @@ which two sections use, needs a secure context; `localhost` counts as one.
 | `index.html` | Markup and styles |
 | `demo.js` | Page logic; calls the arithmetic exports on the main thread |
 | `worker.js` | Runs the KEM and signature exports in a module worker |
+| `bench.js` | The benchmark: every export, every set, each result checked before it is timed |
+| `bench.mjs` | Runs `bench.js` on Node.js from the command line |
 | `kat.json` | Link to `bindings/kat.json`, the known answers of every binding |
 | `pkg` | Link to the build output (not in git) |
 | `build.sh`, `serve.sh` | Build the module; serve this folder |
@@ -53,7 +55,45 @@ which two sections use, needs a secure context; `localhost` counts as one.
 | KEM/DEM encryption | `kemKeygen`, `kemEncaps`, `kemDecaps` | ML-KEM-768 with AES-256-GCM from WebCrypto, as in `examples/hybrid_pq_aes.rs` |
 | Known answers | `kemKeygenFromSeed`, `sigKeygenFromSeed`, `sigSign` | The module's output matches the native library's for every set |
 | Arithmetic and NTT | `mod_*`, `poly_*`, `perf_test_*` | Arithmetic mod 3329; NTT round trip; NTT multiplication checked against a schoolbook product computed in JavaScript |
-| Benchmark | all of the KEM and signature exports | Mean time per call in this browser |
+| Benchmark | every export | Median time per call in this browser, for every set |
+
+## Benchmark
+
+`bench.js` times every export of the module for every parameter set: 65
+operations, or 73 with SLH-DSA-SHAKE-256s. It covers both ways of generating
+keys, encapsulation, decapsulation of a valid and of a tampered ciphertext,
+the key checks, hedged and deterministic signing, short and 64 KiB messages,
+verification of valid and of altered signatures, and the arithmetic and NTT
+exports.
+
+Each operation is checked for a correct result before it is timed, and a
+wrong result stops the run. A run that completes has therefore also tested
+every export.
+
+The page runs it in its worker. On Node.js:
+
+```sh
+node bench.mjs                 # about 25 s
+node bench.mjs --slow          # with SLH-DSA-SHAKE-256s, about 40 s
+node bench.mjs --json          # the rows as JSON
+node bench.mjs --quick --slow  # one short sample each: a smoke test, as CI runs it
+node bench.mjs --pkg <dir>     # another wasm-bindgen `--target web` output
+```
+
+How to read the figures:
+
+- **Median** is the middle one of up to 25 batches. A batch is sized to last
+  at least 10 ms, so that the rounding browsers apply to their timers stays
+  small against it. **Fastest** is the best batch.
+- **Arithmetic inside WebAssembly** chains 20 million operations without
+  leaving the module. **Arithmetic, one call from JavaScript** includes the
+  call into the module and, for polynomials, copying 256 coefficients in and
+  out, which dominates.
+- **ML-DSA signing** repeats until a candidate passes its checks. Hedged
+  signing averages over that. Deterministic signing of one fixed message
+  always takes the same number of attempts, which may be few or many, so
+  compare it only with itself.
+- Key generation and hedged signing include the system's random source.
 
 ## Calling the exports from your own page
 
@@ -124,9 +164,9 @@ verify and throws only for malformed input.
   `Uint8Array` copies it returns belong to the caller, and `fill(0)` is the
   only tool JavaScript offers. The demo also passes keys between the page and
   its worker by structured clone, which makes further copies it cannot wipe.
-- **Timings are local.** The benchmark section describes one browser on one
-  machine. Browsers round `performance.now()`, so single calls under a
-  millisecond are coarse; the benchmark averages over many calls. The native
+- **Timings are local.** The benchmark describes one engine on one machine.
+  Browsers round `performance.now()`, so the single calls timed in the other
+  sections are coarse under a millisecond; the benchmark uses batches. The native
   figures in the repository README were measured differently and are not
   comparable.
 - **A demonstration.** The page has had no security review as an application.

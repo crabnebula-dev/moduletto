@@ -104,6 +104,8 @@
         table { border-collapse: collapse; width: 100%; margin-top: 12px; font-size: 0.92rem; }
         th, td { text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
         th:first-child, td:first-child { text-align: left; }
+        #bench th:nth-child(2), #bench td:nth-child(2) { text-align: left; }
+        td.group { text-align: left; font-weight: 600; padding-top: 14px; }
         th { color: var(--muted); font-weight: 600; }
         td.pass { color: var(--good); }
         td.fail { color: var(--bad); font-weight: 600; }
@@ -253,30 +255,36 @@
             <pre class="out" id="calc-out" aria-live="polite"></pre>
             <div class="row">
                 <button id="ntt-run">NTT round trip and multiplication cross-check</button>
-                <button id="arith-perf" class="secondary">Time the arithmetic</button>
             </div>
             <pre class="out" id="ntt-out" aria-live="polite"></pre>
         </section>
 
         <section id="bench">
             <h2>Benchmark in this browser</h2>
-            <p class="what">Mean time of one call, measured inside the worker so that message
-                passing is excluded. Key generation and hedged signing include the call to
-                <code>Crypto.getRandomValues</code>. ML-DSA signing time varies from signature to
-                signature because of its rejection loop.</p>
+            <p class="what">Every export of the module for every parameter set, each checked for a
+                correct result before it is timed. The time is the median over batches of calls,
+                measured inside the worker so that message passing is excluded. Key generation and
+                hedged signing include the call to <code>Crypto.getRandomValues</code>.
+                <code>node bench.mjs</code> runs the same benchmark on Node.js.</p>
             <div class="row">
                 <button id="bench-run">Run the benchmark</button>
-                <label><input type="checkbox" id="bench-slow"> Include SLH-DSA-SHAKE-256s (slow)</label>
+                <label><input type="checkbox" id="bench-slow"> Include SLH-DSA-SHAKE-256s (adds about 20 seconds)</label>
+                <label><input type="checkbox" id="bench-quick"> Quick: one sample each</label>
+                <button id="bench-copy" class="secondary" disabled>Copy results as JSON</button>
             </div>
+            <p id="bench-summary" role="status"></p>
             <div class="scroll">
                 <table>
-                    <thead><tr><th>Set</th><th>Key generation</th><th>Encapsulate / sign</th><th>Decapsulate / verify</th></tr></thead>
+                    <thead><tr><th>Set</th><th>Operation</th><th>Median</th><th>Fastest</th><th>Calls per second</th></tr></thead>
                     <tbody id="bench-body"></tbody>
                 </table>
             </div>
             <p class="note">These figures describe this browser on this machine. They are not
                 comparable with the native figures in the repository's README, which were measured
-                with Criterion on an Apple M5 with the NEON backend.</p>
+                with Criterion on an Apple M5 with the NEON backend. ML-DSA signing repeats until a
+                candidate signature passes its checks: hedged signing averages over that, while
+                deterministic signing of one fixed message always takes the same number of
+                attempts, which may be few or many.</p>
         </section>
 
         <section id="about">

@@ -37,6 +37,9 @@ if [ -n "$installed" ] && [ "$installed" = "$locked" ]; then
     cargo build --release --lib --features wasm --target wasm32-unknown-unknown
     rm -rf pkg
     wasm-bindgen --target web --out-dir pkg target/wasm32-unknown-unknown/release/moduletto.wasm
+    # Marks moduletto.js as an ES module for Node.js (bench.mjs); wasm-pack
+    # writes a package.json of its own.
+    echo '{ "type": "module" }' > pkg/package.json
 elif command -v wasm-pack >/dev/null; then
     echo "Building with wasm-pack"
     wasm-pack build --target web --features wasm
@@ -60,3 +63,4 @@ bytes=$(wc -c < pkg/moduletto_bg.wasm)
 echo
 echo "pkg/moduletto_bg.wasm: $((bytes / 1024)) KiB, $(gzip -c pkg/moduletto_bg.wasm | wc -c | awk '{ print int($1 / 1024) }') KiB gzipped"
 echo "Serve the demo with: $demo/serve.sh"
+echo "Benchmark on Node.js:  node $demo/bench.mjs"

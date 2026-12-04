@@ -684,7 +684,6 @@ dependencies = [
  "sha3",
  "subtle",
  "wasm-bindgen",
- "web-sys",
  "zeroize",
 ]
 

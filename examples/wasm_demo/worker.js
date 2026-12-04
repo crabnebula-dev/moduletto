@@ -5,13 +5,15 @@
 // Protocol: the page posts { id, fn, args, reps } and gets back
 // { id, ok: true, value, ms } or { id, ok: false, error }. `ms` is the mean
 // time of one call over `reps` calls, measured here so that it excludes the
-// message passing; `value` is the result of the last call.
+// message passing; `value` is the result of the last call. { id, bench }
+// runs the benchmark of bench.js instead.
 //
 // Values cross the boundary by structured clone, so every key and shared
 // secret exists once here and once in the page. The demo wipes neither copy
 // reliably: JavaScript gives no way to.
 
 import init, * as moduletto from "./pkg/moduletto.js";
+import { benchmark } from "./bench.js";
 
 const EXPORTS = new Set([
   "sizes",
@@ -37,9 +39,16 @@ const ready = init().then(
   },
 );
 
-onmessage = async ({ data: { id, fn, args = [], reps = 1 } }) => {
+onmessage = async ({ data: { id, fn, args = [], reps = 1, bench } }) => {
   try {
     await ready;
+    if (bench) {
+      // The whole benchmark (bench.js): one { id, row } message per
+      // operation, then the usual reply.
+      for (const row of benchmark(moduletto, bench)) postMessage({ id, row });
+      postMessage({ id, ok: true, value: null, ms: 0 });
+      return;
+    }
     if (!EXPORTS.has(fn)) throw new Error(`not an export of this worker: ${fn}`);
     let value;
     const start = performance.now();

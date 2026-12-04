@@ -5,18 +5,8 @@
 // window.performance, so those run in an instance on the main thread.
 
 import init, * as moduletto from "./pkg/moduletto.js";
+import { SETS, formatTime } from "./bench.js";
 
-// The parameter sets, with the numeric ids of `moduletto::bindings::Set`.
-// Sizes are not repeated here: they come from the module's `sizes(id)`.
-const SETS = [
-  { id: 0, name: "ML-KEM-512", kind: "kem", standard: "FIPS 203", category: 1 },
-  { id: 1, name: "ML-KEM-768", kind: "kem", standard: "FIPS 203", category: 3 },
-  { id: 2, name: "ML-KEM-1024", kind: "kem", standard: "FIPS 203", category: 5 },
-  { id: 3, name: "ML-DSA-65", kind: "sig", standard: "FIPS 204", category: 3 },
-  { id: 4, name: "ML-DSA-87", kind: "sig", standard: "FIPS 204", category: 5 },
-  { id: 5, name: "SLH-DSA-SHAKE-256s", kind: "sig", standard: "FIPS 205", category: 5 },
-  { id: 6, name: "SLH-DSA-SHAKE-256f", kind: "sig", standard: "FIPS 205", category: 5 },
-];
 const Q = 3329;
 const N = 256;
 
@@ -71,6 +61,10 @@ const workerReady = new Promise((resolve, reject) => {
       return;
     }
     const call = pending.get(data.id);
+    if ("row" in data) {
+      call.onRow(data.row);
+      return;
+    }
     pending.delete(data.id);
     data.ok ? call.resolve(data) : call.reject(new Error(data.error));
   });
@@ -398,19 +392,6 @@ function schoolbook(a, b) {
   return c;
 }
 
-/// Mean time in ms of one call of `f`, over about `budgetMs`.
-function timeCalls(f, budgetMs = 150) {
-  let calls = 0;
-  const start = performance.now();
-  let elapsed = 0;
-  do {
-    for (let i = 0; i < 200; i++) f();
-    calls += 200;
-    elapsed = performance.now() - start;
-  } while (elapsed < budgetMs);
-  return elapsed / calls;
-}
-
 function setupArith() {
   $("calc-run").addEventListener("click", () => {
     const out = $("calc-out");
@@ -453,101 +434,74 @@ function setupArith() {
       `  all ${N} coefficients: ${equal(product, expected) ? "equal" : "UNEXPECTED: differ"}\n\n` +
       `(a + b) − b: ${equal(difference, a) ? "equal to a" : "UNEXPECTED: differs from a"}\n`;
   });
-
-  $("arith-perf").addEventListener("click", () => {
-    const out = $("ntt-out");
-    const a = randomPoly();
-    const b = randomPoly();
-    const iterations = 5_000_000;
-    const add = moduletto.perf_test_add(iterations);
-    const mul = moduletto.perf_test_mul(iterations);
-    const perOp = (ms) => `${((ms * 1e6) / iterations).toFixed(2)} ns`;
-    out.textContent =
-      `Inside WebAssembly, ${iterations.toLocaleString("en")} chained operations:\n` +
-      `  constant-time add        ${perOp(add)} each\n` +
-      `  constant-time multiply   ${perOp(mul)} each\n\n` +
-      `From JavaScript, one call each, including copying 256 coefficients in and out:\n` +
-      `  forward NTT              ${fmtMs(timeCalls(() => moduletto.poly_ntt(a)))}\n` +
-      `  inverse NTT              ${fmtMs(timeCalls(() => moduletto.poly_intt(a)))}\n` +
-      `  multiplication via NTT   ${fmtMs(timeCalls(() => moduletto.poly_mul_ntt(a, b)))}\n` +
-      `  addition                 ${fmtMs(timeCalls(() => moduletto.poly_add(a, b)))}\n\n` +
-      `Browsers round their timers, so treat the smallest figures as coarse.\n`;
-  });
 }
 
 // ── Benchmark ───────────────────────────────────────────────────────────────
 
-/// Repetitions that keep each cell of the table to a fraction of a second,
-/// except for SLH-DSA, where one signature is already long.
-function repsFor(set) {
-  if (set.kind === "kem") return { keygen: 200, use: 200, check: 200 };
-  if (set.name.startsWith("ML-DSA")) return { keygen: 50, use: 50, check: 100 };
-  return { keygen: 1, use: 1, check: 5 };
-}
-
-async function warmUp(set, message, context) {
-  const n = 20;
-  if (set.kind === "kem") {
-    const pair = (await pq("kemKeygen", [set.id], n)).value;
-    const sent = (await pq("kemEncaps", [set.id, pair.slice(0, set.pk)], n)).value;
-    await pq("kemDecaps", [set.id, pair.slice(set.pk), sent.slice(0, set.ctOrSig)], n);
-  } else {
-    const pair = (await pq("sigKeygen", [set.id], n)).value;
-    const signature = (await pq("sigSign", [set.id, pair.slice(set.pk), message, context, false], n)).value;
-    await pq("sigVerify", [set.id, pair.slice(0, set.pk), message, context, signature], n);
-  }
+/// Runs bench.js in the worker; `onRow` gets each result as it is ready.
+function runBenchmark(options, onRow) {
+  return new Promise((resolve, reject) => {
+    const id = nextId++;
+    pending.set(id, { resolve, reject, onRow });
+    worker.postMessage({ id, bench: options });
+  });
 }
 
 function setupBench() {
   const body = $("bench-body");
+  const summary = $("bench-summary");
+  let report = null;
+
   $("bench-run").addEventListener("click", async () => {
-    $("bench-run").disabled = true;
+    const buttons = [$("bench-run"), $("bench-copy")];
+    buttons.forEach((b) => (b.disabled = true));
     body.replaceChildren();
-    const message = utf8("moduletto benchmark message");
-    const context = utf8("bench");
+    const options = { slow: $("bench-slow").checked, quick: $("bench-quick").checked };
+    const rows = [];
+    let group;
+    summary.textContent = "Running…";
+    const began = performance.now();
     try {
-      for (const set of SETS) {
-        if (set.name.endsWith("256s") && !$("bench-slow").checked) continue;
-        const reps = repsFor(set);
-        const row = body.insertRow();
-        row.insertCell().textContent = set.name;
-        const cells = [row.insertCell(), row.insertCell(), row.insertCell()];
-        cells.forEach((c) => (c.textContent = "…"));
-
-        // Let the engine compile the hot paths before the measured calls.
-        // Not for SLH-DSA, where one signature is long enough to do that.
-        if (reps.keygen > 1) await warmUp(set, message, context);
-
-        if (set.kind === "kem") {
-          const pair = await pq("kemKeygen", [set.id], reps.keygen);
-          cells[0].textContent = fmtMs(pair.ms);
-          const ek = pair.value.slice(0, set.pk);
-          const dk = pair.value.slice(set.pk);
-          const enc = await pq("kemEncaps", [set.id, ek], reps.use);
-          cells[1].textContent = fmtMs(enc.ms);
-          const dec = await pq("kemDecaps", [set.id, dk, enc.value.slice(0, set.ctOrSig)], reps.check);
-          cells[2].textContent = fmtMs(dec.ms);
-          wipe(pair.value, dk, enc.value, dec.value);
-        } else {
-          const pair = await pq("sigKeygen", [set.id], reps.keygen);
-          cells[0].textContent = fmtMs(pair.ms);
-          const pk = pair.value.slice(0, set.pk);
-          const sk = pair.value.slice(set.pk);
-          const signed = await pq("sigSign", [set.id, sk, message, context, false], reps.use);
-          cells[1].textContent = fmtMs(signed.ms);
-          const verified = await pq("sigVerify", [set.id, pk, message, context, signed.value], reps.check);
-          cells[2].textContent = verified.value ? fmtMs(verified.ms) : "REJECTED";
-          wipe(pair.value, sk);
+      await runBenchmark(options, (row) => {
+        rows.push(row);
+        if (row.group !== group) {
+          group = row.group;
+          const heading = body.insertRow().insertCell();
+          heading.colSpan = 5;
+          heading.className = "group";
+          heading.textContent = group;
         }
-      }
+        const tr = body.insertRow();
+        const perSecond =
+          row.perSecond >= 100 ? Math.round(row.perSecond).toLocaleString("en") : row.perSecond.toFixed(2);
+        for (const cell of [row.set, row.operation, formatTime(row.ns), formatTime(row.fastestNs), perSecond]) {
+          tr.insertCell().textContent = cell;
+        }
+        summary.textContent = `Running… ${rows.length} operations so far, now past ${row.set || row.group}.`;
+      });
+      report = {
+        moduletto: moduletto.version(),
+        backend: "wasm",
+        runtime: navigator.userAgent,
+        logicalCores: navigator.hardwareConcurrency ?? null,
+        crossOriginIsolated: globalThis.crossOriginIsolated ?? false,
+        options,
+        rows,
+      };
+      summary.textContent =
+        `${rows.length} operations in ${((performance.now() - began) / 1000).toFixed(1)} s; every self-check passed.` +
+        (options.quick ? " Quick mode: one short sample each, so these are not measurements." : "");
     } catch (e) {
-      const cell = body.insertRow().insertCell();
-      cell.colSpan = 4;
-      cell.className = "fail";
-      cell.textContent = `Error: ${e.message}`;
+      summary.textContent = `Error: ${e.message}`;
     } finally {
       $("bench-run").disabled = false;
+      $("bench-copy").disabled = report === null;
     }
+  });
+
+  $("bench-copy").addEventListener("click", async () => {
+    await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
+    summary.textContent = "Results copied to the clipboard as JSON.";
   });
 }
 
