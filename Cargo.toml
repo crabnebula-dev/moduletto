@@ -114,7 +114,7 @@ path = "examples/bench_no_std.rs"
 [[example]]
 name = "wasm_usage"
 path = "examples/wasm_usage.rs"
-required-features = ["std"]
+required-features = ["std", "getrandom"]
 
 [[example]]
 name = "hybrid_pq_aes"

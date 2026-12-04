@@ -1,294 +1,146 @@
-# Moduletto Native Smart WebAssembly Demo
+# Moduletto WebAssembly demo
 
-This example demonstrates how to compile Moduletto Native Smart to WebAssembly and use it in a web browser for high-performance modular arithmetic and post-quantum cryptography operations.
+A browser page that runs the crate's `wasm` feature: ML-KEM (FIPS 203),
+ML-DSA (FIPS 204) and SLH-DSA (FIPS 205), plus the modular arithmetic and NTT
+underneath ML-KEM. Everything on the page is computed by the Rust library
+compiled to `wasm32-unknown-unknown`.
 
-## What's in this folder
+`examples/wasm_usage.rs` makes the same calls natively, section by section:
 
-- `index.html` - Interactive demo website showcasing Moduletto WASM
-- `build.sh` - Script to build the WASM package
-- `serve.sh` - Script to run a local HTTP server
-- `README.md` - This file
-- `pkg/` - Generated WASM build artifacts (created after building)
+```sh
+cargo run --release --example wasm_usage --features getrandom
+```
 
-## Prerequisites
+## Run it
 
-1. **Rust toolchain** - Install from https://rustup.rs
-2. **wasm-pack** - Install with:
-   ```bash
-   cargo install wasm-pack
-   ```
-3. **WebAssembly target** - Add with:
-   ```bash
-   rustup target add wasm32-unknown-unknown
-   ```
-
-## Quick Start
-
-### Build and Run
-
-```bash
-# Build the WASM package
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version <the wasm-bindgen version in Cargo.lock> --locked
 ./build.sh
-
-# Start the web server
-./serve.sh
+./serve.sh          # http://localhost:8080; ./serve.sh 9000 for another port
 ```
 
-Then open http://localhost:8080 in your browser.
+`build.sh` uses the wasm-bindgen CLI when its version matches `Cargo.lock`,
+which is the pairing CI uses for the TypeScript package. Otherwise it falls
+back to `wasm-pack`. It writes `pkg/` at the repository root; `pkg` in this
+folder is a link to it.
 
-## Building the WASM Package
+`./build.sh --small` builds with `opt-level = "z"`. The module is smaller and
+the cryptography slower.
 
-### Option 1: Use the build script (recommended)
+The page must be served over HTTP. It loads ES modules, a module worker and
+WebAssembly, and browsers refuse all three from `file://` URLs. WebCrypto,
+which two sections use, needs a secure context; `localhost` counts as one.
 
-```bash
-./build.sh
+## Files
+
+| File | Purpose |
+|---|---|
+| `index.html` | Markup and styles |
+| `demo.js` | Page logic; calls the arithmetic exports on the main thread |
+| `worker.js` | Runs the KEM and signature exports in a module worker |
+| `kat.json` | Link to `bindings/kat.json`, the known answers of every binding |
+| `pkg` | Link to the build output (not in git) |
+| `build.sh`, `serve.sh` | Build the module; serve this folder |
+
+## What the page shows
+
+| Section | Exports used | What it demonstrates |
+|---|---|---|
+| Parameter sets | `sizes`, `version`, `backend` | The seven sets and their sizes |
+| Key encapsulation | `kemKeygen`, `kemEncaps`, `kemDecaps`, `kemCheckEncapsulationKey`, `kemCheckDecapsulationKey` | ML-KEM-512, -768 and -1024; implicit rejection of a tampered ciphertext |
+| Signatures | `sigKeygen`, `sigSign`, `sigVerify` | ML-DSA-65 and -87, SLH-DSA-SHAKE-256s and -256f; hedged and deterministic signing; context strings; rejection after any change |
+| KEM/DEM encryption | `kemKeygen`, `kemEncaps`, `kemDecaps` | ML-KEM-768 with AES-256-GCM from WebCrypto, as in `examples/hybrid_pq_aes.rs` |
+| Known answers | `kemKeygenFromSeed`, `sigKeygenFromSeed`, `sigSign` | The module's output matches the native library's for every set |
+| Arithmetic and NTT | `mod_*`, `poly_*`, `perf_test_*` | Arithmetic mod 3329; NTT round trip; NTT multiplication checked against a schoolbook product computed in JavaScript |
+| Benchmark | all of the KEM and signature exports | Mean time per call in this browser |
+
+## Calling the exports from your own page
+
+For applications, prefer the TypeScript package in `bindings/typescript`. It
+wraps these exports with typed parameter sets and splits the results. The raw
+exports look like this:
+
+```js
+import init, * as moduletto from "./pkg/moduletto.js";
+
+await init();
+
+const ML_KEM_768 = 1; // ids: see "Parameter sets" below
+const [ekLen, dkLen, ctLen] = moduletto.sizes(ML_KEM_768);
+
+const pair = moduletto.kemKeygen(ML_KEM_768);            // ek ‖ dk
+const ek = pair.slice(0, ekLen);
+const dk = pair.slice(ekLen);
+
+const sent = moduletto.kemEncaps(ML_KEM_768, ek);        // ct ‖ ss
+const ct = sent.slice(0, ctLen);
+const senderSecret = sent.slice(ctLen);
+
+const receiverSecret = moduletto.kemDecaps(ML_KEM_768, dk, ct);
 ```
 
-This script will:
-- Build the WASM package with size optimizations
-- Show the bundle size
-- Create a symlink to the pkg directory
-- Display instructions for running the demo
+Signatures follow the same pattern:
 
-### Option 2: Manual build
+```js
+const ML_DSA_65 = 3;
+const [pkLen] = moduletto.sizes(ML_DSA_65);
+const keys = moduletto.sigKeygen(ML_DSA_65);             // pk ‖ sk
+const pk = keys.slice(0, pkLen);
+const sk = keys.slice(pkLen);
 
-Navigate to the library root and run:
-
-```bash
-# For web (ES modules) - recommended for browsers
-wasm-pack build --target web --features wasm
-
-# For Node.js
-wasm-pack build --target nodejs --features wasm
-
-# For bundlers (webpack, rollup, etc.)
-wasm-pack build --target bundler --features wasm
+const msg = new TextEncoder().encode("message");
+const ctx = new TextEncoder().encode("app");
+const sig = moduletto.sigSign(ML_DSA_65, sk, msg, ctx, false); // false: hedged
+moduletto.sigVerify(ML_DSA_65, pk, msg, ctx, sig);             // true
 ```
 
-This will create a `pkg/` directory containing:
-- `moduletto_bg.wasm` - The WebAssembly binary
-- `moduletto.js` - JavaScript bindings
-- `moduletto.d.ts` - TypeScript type definitions
-- `package.json` - NPM package configuration
+Errors are thrown as `Error("moduletto error <code>: <message>")`, with the
+codes of the C ABI. `sigVerify` returns `false` for a signature that does not
+verify and throws only for malformed input.
 
-## Running the Demo
+### Parameter sets
 
-### Option 1: Use the serve script (recommended)
+| Id | Set | Standard | `sizes(id)`: public key, secret key, ciphertext or signature, shared secret, seed |
+|---:|---|---|---|
+| 0 | ML-KEM-512 | FIPS 203 | 800, 1632, 768, 32, 64 |
+| 1 | ML-KEM-768 | FIPS 203 | 1184, 2400, 1088, 32, 64 |
+| 2 | ML-KEM-1024 | FIPS 203 | 1568, 3168, 1568, 32, 64 |
+| 3 | ML-DSA-65 | FIPS 204 | 1952, 4032, 3309, 0, 32 |
+| 4 | ML-DSA-87 | FIPS 204 | 2592, 4896, 4627, 0, 32 |
+| 5 | SLH-DSA-SHAKE-256s | FIPS 205 | 64, 128, 29792, 0, 96 |
+| 6 | SLH-DSA-SHAKE-256f | FIPS 205 | 64, 128, 49856, 0, 96 |
 
-```bash
-./serve.sh
-```
+## Limits of this build
 
-### Option 2: Python HTTP Server
-
-```bash
-python3 -m http.server 8080
-```
-
-### Option 3: Node.js http-server
-
-```bash
-npx http-server -p 8080
-```
-
-### Option 4: VS Code Live Server
-
-If you use VS Code with the Live Server extension:
-1. Right-click on `index.html`
-2. Select "Open with Live Server"
-
-Then open http://localhost:8080 in your browser.
-
-## Demo Features
-
-The included `index.html` demo showcases:
-
-1. **Interactive Calculator** - Perform modular arithmetic operations with Kyber-512 modulus (3329)
-2. **Performance Comparison** - See i64 vs i128 performance differences
-3. **Key Generation** - Simulate Kyber-512 key generation components
-4. **NTT Transform** - Number Theoretic Transform for fast polynomial multiplication
-5. **Performance Test** - Benchmark modular operations in your browser
-
-## Using Moduletto WASM in Your Project
-
-### For Web (ES Modules)
-
-```html
-<!DOCTYPE html>
-<html>
-<head>
-    <title>Moduletto Demo</title>
-</head>
-<body>
-    <script type="module">
-        // Import and initialize the WASM module
-        import init, * as moduletto from './pkg/moduletto.js';
-
-        async function run() {
-            // Initialize WASM
-            await init();
-
-            // Now you can use Moduletto functions
-            console.log('=== Moduletto WASM Demo ===');
-
-            // Modular arithmetic with Kyber-512 modulus
-            const mod = 3329;
-            const a = 1234;
-            const b = 5678;
-
-            // These would be exposed via wasm-bindgen
-            console.log(`${a} + ${b} mod ${mod} =`, (a + b) % mod);
-            console.log(`${a} * ${b} mod ${mod} =`, (a * b) % mod);
-        }
-
-        run();
-    </script>
-</body>
-</html>
-```
-
-### For Node.js
-
-1. Install the package:
-```bash
-npm install /path/to/moduletto/pkg
-```
-
-2. Use in your code:
-```javascript
-const moduletto = require('moduletto');
-
-// Use modular arithmetic functions
-// (functions would be exposed via wasm-bindgen)
-```
-
-## Performance
-
-Moduletto Native Smart provides high-performance modular arithmetic:
-
-| Operation | Performance (ARM M3 Max) |
-|-----------|--------------------------|
-| Coefficient Addition | ~2 ns |
-| Coefficient Multiplication | ~5 ns |
-| Polynomial Addition (256) | ~91 ns |
-| Polynomial Subtraction (256) | ~107 ns |
-
-**3x faster than i128** for moduli < 2³¹
-
-## Use Cases
-
-- **Post-quantum cryptography** - Kyber-512, Dilithium
-- **Lattice-based encryption** - LWE, Ring-LWE
-- **Zero-knowledge proofs** - zkSNARKs, zkSTARKs
-- **Secure multiparty computation** - MPC protocols
-
-## Technical Details
-
-### Why i64 is 3x Faster
-
-1. **Native register size** - ARM64 and x86-64 both use 64-bit registers
-2. **Single-instruction operations** - Add, sub, mul are single instructions
-3. **i128 overhead** - Requires register pairs and multi-instruction sequences
-4. **Branch prediction** - Simpler control flow with i64
-
-### Constant-Time Guarantees
-
-All operations use constant-time algorithms:
-- Conditional moves via bitwise masks
-- No data-dependent branches
-- No secret-dependent memory access
-- Barrett reduction for multiplication
-
-## Browser Compatibility
-
-Works in all modern browsers supporting WebAssembly:
-- ✅ Chrome 57+
-- ✅ Firefox 52+
-- ✅ Safari 11+
-- ✅ Edge 16+
+- **Portable backend only.** `wasm32` has no NEON and no FEAT_SHA3, so the
+  module uses the scalar i64 kernel and the scalar Keccak. The AArch64
+  `PSTATE.DIT` guard of the native library does not exist on this target.
+- **No timing evidence for WebAssembly.** The source is branchless on
+  secrets, but the repository's dudect, Valgrind and DIT code-generation
+  checks run on native builds. What a JavaScript engine's compiler does with
+  the module is outside them.
+- **Secrets in JavaScript memory.** The module wipes its own buffers. The
+  `Uint8Array` copies it returns belong to the caller, and `fill(0)` is the
+  only tool JavaScript offers. The demo also passes keys between the page and
+  its worker by structured clone, which makes further copies it cannot wipe.
+- **Timings are local.** The benchmark section describes one browser on one
+  machine. Browsers round `performance.now()`, so single calls under a
+  millisecond are coarse; the benchmark averages over many calls. The native
+  figures in the repository README were measured differently and are not
+  comparable.
+- **A demonstration.** The page has had no security review as an application.
+  Do not put real keys into it.
 
 ## Troubleshooting
 
-### CORS errors when opening HTML directly
-
-**Problem:** Opening `index.html` directly with `file://` protocol causes CORS errors.
-
-**Solution:** Always use an HTTP server (see "Running the Demo" section).
-
-### "Failed to fetch" or "Module not found"
-
-**Problem:** The WASM files aren't in the right location.
-
-**Solution:** Make sure you've built the WASM package and either:
-- Copied `pkg/` into the `wasm_demo` folder, or
-- Created a symlink to `../../pkg` (done automatically by `build.sh`)
-
-### "wasm-pack: command not found"
-
-**Solution:** Install wasm-pack:
-```bash
-cargo install wasm-pack
-```
-
-### Build fails with "crate-type must be cdylib"
-
-**Solution:** This is already configured in `Cargo.toml`. Verify it contains:
-```toml
-[lib]
-crate-type = ["rlib", "cdylib"]
-```
-
-## Further Development
-
-### Customizing the Demo
-
-Edit `index.html` to add your own examples or modify the UI. The demo is self-contained with inline CSS and JavaScript.
-
-### Adding WASM Bindings
-
-To expose Rust functions to JavaScript, use `wasm-bindgen` in `src/lib.rs`:
-
-```rust
-#[cfg(feature = "wasm")]
-use wasm_bindgen::prelude::*;
-
-#[cfg(feature = "wasm")]
-#[wasm_bindgen]
-pub fn mod_add(a: i64, b: i64, modulus: i64) -> i64 {
-    type Mod = ModN<{modulus}>;  // Note: const generics limitation
-    let x = Mod::new(a);
-    let y = Mod::new(b);
-    x.ct_add(y).value()
-}
-```
-
-### Optimizing Bundle Size
-
-To further reduce size:
-
-1. Use `wasm-opt` (included with wasm-pack):
-```bash
-wasm-pack build --target web --features wasm -- --release
-```
-
-2. Enable link-time optimization (already in `Cargo.toml`):
-```toml
-[profile.release]
-lto = true
-opt-level = "z"  # Optimize for size
-```
-
-3. Strip debug symbols (already in build script):
-```bash
-RUSTFLAGS="-C opt-level=z -C strip=symbols" wasm-pack build
-```
+| Symptom | Cause and fix |
+|---|---|
+| "The WebAssembly module did not load" | `pkg/` is missing or stale. Run `./build.sh`. |
+| Nothing loads, console shows CORS errors | The page was opened from the file system. Use `./serve.sh`. |
+| `build.sh` reports a wasm-bindgen version mismatch | Install the CLI at the version it prints, or install `wasm-pack`. |
+| `pkg` or `kat.json` is a small text file | The checkout did not create symbolic links (common on Windows). `build.sh` restores `pkg`; copy `bindings/kat.json` here by hand. |
 
 ## License
 
-Polyform-Noncommercial-1.0.0
-
-## Links
-
-- Main Repository: https://github.com/denjell/circlecimal
-- Report Issues: https://github.com/denjell/circlecimal/issues
-- wasm-pack Documentation: https://rustwasm.github.io/wasm-pack/
+MIT or Apache-2.0, as the rest of the repository.

@@ -6,8 +6,8 @@
 //! modular arithmetic with the Kyber-512 modulus (3329).
 //!
 //! Inputs are reduced with [`ModN::ct_new`], which has no division: the demo
-//! is built with `opt-level = "z"`, where a `%` becomes a `rem_s` that the
-//! engine runs as a hardware divide. `mod_inverse` and `mod_pow` are
+//! can be built with `opt-level = "z"` (`build.sh --small`), where a `%`
+//! becomes a `rem_s` that the engine runs as a hardware divide. `mod_inverse` and `mod_pow` are
 //! variable-time by algorithm and say so.
 
 use crate::{ConstantTimeOps, KyberCoeff, ModN, NTTPoly, KYBER_N, KYBER_Q};

@@ -3,733 +3,316 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Moduletto Native Smart WASM Demo - Post-Quantum Cryptography</title>
+    <title>Moduletto WebAssembly demo</title>
     <style>
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
+        :root {
+            color-scheme: light dark;
+            --bg: #f4f5f7;
+            --panel: #ffffff;
+            --ink: #1b2330;
+            --muted: #5b6676;
+            --line: #d9dee6;
+            --accent: #1e4f9c;
+            --accent-ink: #ffffff;
+            --code: #eef1f5;
+            --good: #1a7f4b;
+            --bad: #b3261e;
+            --warn-bg: #fff6dd;
+            --warn-line: #d9a400;
         }
-
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg: #12161d;
+                --panel: #1a2029;
+                --ink: #e6eaf0;
+                --muted: #9aa5b5;
+                --line: #2e3744;
+                --accent: #6ea3f2;
+                --accent-ink: #0d1420;
+                --code: #232b37;
+                --good: #5bd08f;
+                --bad: #ff8a80;
+                --warn-bg: #2c2713;
+                --warn-line: #b08900;
+            }
+        }
+        * { box-sizing: border-box; }
         body {
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%);
-            min-height: 100vh;
-            padding: 20px;
+            margin: 0;
+            font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            background: var(--bg);
+            color: var(--ink);
         }
-
-        .container {
-            max-width: 1100px;
-            margin: 0 auto;
-            background: white;
-            border-radius: 20px;
-            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
-            overflow: hidden;
-        }
-
-        header {
-            background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%);
-            color: white;
-            padding: 30px;
-            text-align: center;
-        }
-
-        h1 {
-            font-size: 2.5em;
-            margin-bottom: 10px;
-        }
-
-        .tagline {
-            font-size: 1.1em;
-            opacity: 0.9;
-        }
-
-        .badge {
-            display: inline-block;
-            background: rgba(255,255,255,0.2);
-            padding: 5px 15px;
-            border-radius: 20px;
-            font-size: 0.9em;
-            margin: 10px 5px 0;
-        }
-
-        .content {
-            padding: 40px;
-        }
-
-        .demo-section {
-            margin-bottom: 40px;
-        }
-
-        .demo-section h2 {
-            color: #1e3c72;
-            margin-bottom: 20px;
-            border-bottom: 2px solid #f0f0f0;
-            padding-bottom: 10px;
-        }
-
-        .calculator {
-            display: grid;
-            gap: 15px;
-        }
-
-        .input-group {
-            display: flex;
-            gap: 10px;
-            align-items: center;
-        }
-
-        input, select {
-            flex: 1;
-            padding: 12px;
-            border: 2px solid #e0e0e0;
-            border-radius: 8px;
-            font-size: 16px;
-            transition: border-color 0.3s;
-        }
-
-        input:focus, select:focus {
-            outline: none;
-            border-color: #1e3c72;
-        }
-
-        button {
-            background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%);
-            color: white;
-            border: none;
-            padding: 12px 30px;
-            border-radius: 8px;
-            font-size: 16px;
-            cursor: pointer;
-            transition: transform 0.2s, box-shadow 0.2s;
-            white-space: nowrap;
-        }
-
-        button:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 5px 15px rgba(30, 60, 114, 0.4);
-        }
-
-        button:active {
-            transform: translateY(0);
-        }
-
-        button:disabled {
-            opacity: 0.6;
-            cursor: not-allowed;
-            transform: none;
-        }
-
-        .result {
-            background: #f8f9fa;
-            border-left: 4px solid #1e3c72;
-            padding: 20px;
-            border-radius: 8px;
-            margin-top: 15px;
-        }
-
-        .result-label {
-            font-weight: bold;
-            color: #1e3c72;
-            margin-bottom: 10px;
-        }
-
-        .result-value {
-            font-family: 'Courier New', monospace;
-            font-size: 1.1em;
-            padding: 10px;
-            background: white;
-            border-radius: 5px;
-            margin-top: 5px;
-            word-wrap: break-word;
-        }
-
-        .error {
-            background: #ffebee;
-            border-left-color: #f44336;
-            color: #c62828;
-        }
-
-        .demo-card {
-            background: #f8f9fa;
-            padding: 20px;
+        header, main { max-width: 1000px; margin: 0 auto; padding: 0 20px; }
+        header { padding-top: 36px; padding-bottom: 8px; }
+        h1 { margin: 0 0 6px; font-size: 1.9rem; }
+        h2 { margin: 0 0 6px; font-size: 1.25rem; }
+        p { margin: 8px 0; }
+        .lede { color: var(--muted); max-width: 70ch; }
+        #status { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85rem; color: var(--muted); }
+        #status.failed { color: var(--bad); white-space: pre-wrap; }
+        nav { margin: 14px 0 4px; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.92rem; }
+        a { color: var(--accent); }
+        section {
+            background: var(--panel);
+            border: 1px solid var(--line);
             border-radius: 10px;
-            border: 2px solid #e0e0e0;
-            margin-bottom: 20px;
+            padding: 20px 22px;
+            margin: 18px 0;
         }
-
-        .demo-card h3 {
-            color: #1e3c72;
-            margin-bottom: 15px;
+        section > p.what { color: var(--muted); max-width: 78ch; }
+        .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 12px 0; }
+        label { font-size: 0.92rem; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; }
+        input[type="text"], input[type="number"], select, textarea {
+            font: inherit;
+            color: inherit;
+            background: var(--panel);
+            border: 1px solid var(--line);
+            border-radius: 6px;
+            padding: 7px 10px;
         }
-
-        .demo-card p {
-            margin-bottom: 15px;
-            line-height: 1.6;
+        input[type="number"] { width: 9em; }
+        textarea { width: 100%; min-height: 4.2em; resize: vertical; }
+        input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 1px;
         }
-
-        .demo-card pre {
-            background: white;
-            padding: 15px;
-            border-radius: 5px;
-            overflow-x: auto;
-            font-size: 14px;
-            max-height: 400px;
+        button {
+            font: inherit;
+            color: var(--accent-ink);
+            background: var(--accent);
+            border: 0;
+            border-radius: 6px;
+            padding: 8px 14px;
+            cursor: pointer;
+        }
+        button.secondary { color: var(--accent); background: transparent; border: 1px solid var(--accent); }
+        button:disabled { opacity: 0.45; cursor: not-allowed; }
+        pre.out {
+            margin: 12px 0 0;
+            padding: 12px 14px;
+            background: var(--code);
+            border-radius: 6px;
+            font: 0.85rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            min-height: 2.6em;
+            max-height: 26em;
             overflow-y: auto;
-            line-height: 1.5;
-            margin-top: 10px;
         }
-
-        .performance-table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-top: 15px;
-            background: white;
-            border-radius: 8px;
-            overflow: hidden;
+        pre.out:empty::before { content: "No output yet."; color: var(--muted); }
+        table { border-collapse: collapse; width: 100%; margin-top: 12px; font-size: 0.92rem; }
+        th, td { text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+        th:first-child, td:first-child { text-align: left; }
+        th { color: var(--muted); font-weight: 600; }
+        td.pass { color: var(--good); }
+        td.fail { color: var(--bad); font-weight: 600; }
+        td.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.8rem; }
+        .scroll { overflow-x: auto; }
+        .note {
+            background: var(--warn-bg);
+            border-left: 4px solid var(--warn-line);
+            border-radius: 4px;
+            padding: 10px 14px;
+            margin: 12px 0 0;
+            font-size: 0.92rem;
         }
-
-        .performance-table th,
-        .performance-table td {
-            padding: 12px;
-            text-align: left;
-            border-bottom: 1px solid #e0e0e0;
-        }
-
-        .performance-table th {
-            background: #1e3c72;
-            color: white;
-            font-weight: bold;
-        }
-
-        .performance-table tr:hover {
-            background: #f8f9fa;
-        }
-
-        .highlight {
-            background: #e3f2fd;
-            padding: 15px;
-            border-radius: 8px;
-            border-left: 4px solid #2196f3;
-            margin: 15px 0;
-        }
-
-        code {
-            background: #f0f0f0;
-            padding: 2px 6px;
-            border-radius: 3px;
-            font-family: 'Courier New', monospace;
-        }
-
-        .loading {
-            text-align: center;
-            padding: 20px;
-            color: #1e3c72;
-            font-style: italic;
-        }
+        code { background: var(--code); padding: 1px 5px; border-radius: 4px; font-size: 0.88em; }
+        ul { margin: 8px 0; padding-left: 22px; }
+        li { margin: 4px 0; }
+        footer { max-width: 1000px; margin: 0 auto; padding: 8px 20px 40px; color: var(--muted); font-size: 0.88rem; }
     </style>
 </head>
 <body>
-    <div class="container">
-        <header>
-            <h1>🔐 Moduletto Native Smart WASM</h1>
-            <p class="tagline">High-Performance Modular Arithmetic for Post-Quantum Cryptography</p>
-            <div>
-                <span class="badge">✅ FIPS 203 Validated</span>
-                <span class="badge">🛡️ Constant-Time</span>
-                <span class="badge">🔢 ML-KEM-512</span>
+    <header>
+        <h1>Moduletto in WebAssembly</h1>
+        <p class="lede">ML-KEM (FIPS 203), ML-DSA (FIPS 204) and SLH-DSA (FIPS 205), with the
+            modular arithmetic and NTT underneath them, compiled from Rust to
+            <code>wasm32-unknown-unknown</code> and running in this page.</p>
+        <p id="status" role="status">Loading the WebAssembly module…</p>
+        <nav aria-label="Sections">
+            <a href="#sets">Parameter sets</a>
+            <a href="#kem">Key encapsulation</a>
+            <a href="#sig">Signatures</a>
+            <a href="#seal">KEM/DEM encryption</a>
+            <a href="#kat">Known answers</a>
+            <a href="#arith">Arithmetic and NTT</a>
+            <a href="#bench">Benchmark</a>
+            <a href="#about">What runs here</a>
+        </nav>
+    </header>
+
+    <main id="main" hidden>
+        <section id="sets">
+            <h2>Parameter sets</h2>
+            <p class="what">The seven sets of the <code>wasm</code> build, with their sizes in bytes
+                as the module's <code>sizes(id)</code> export reports them.</p>
+            <div class="scroll">
+                <table>
+                    <thead>
+                        <tr><th>Set</th><th>Standard</th><th>NIST category</th><th>Public key</th><th>Secret key</th><th>Ciphertext / signature</th><th>Shared secret</th><th>Seed</th></tr>
+                    </thead>
+                    <tbody id="sets-body"></tbody>
+                </table>
             </div>
-        </header>
+        </section>
 
-        <div class="content">
-            <div id="loading" class="loading">Loading WASM module...</div>
-            <div id="main-content" style="display: none;">
-                <!-- Interactive Calculator -->
-                <div class="demo-section">
-                    <h2>Interactive Modular Arithmetic Calculator</h2>
-                    <p>Perform modular arithmetic operations with the Kyber-512 modulus (3329) using WASM</p>
-                    <div class="calculator">
-                        <div class="input-group">
-                            <input type="number" id="num1" placeholder="First number (e.g., 1234)" value="1234">
-                            <select id="operation">
-                                <option value="add">+ (Add)</option>
-                                <option value="subtract">− (Subtract)</option>
-                                <option value="multiply">× (Multiply)</option>
-                                <option value="inverse">⁻¹ (Inverse)</option>
-                                <option value="power">^ (Power)</option>
-                            </select>
-                            <input type="number" id="num2" placeholder="Second number / exponent" value="5678">
-                            <button onclick="calculate()">Calculate</button>
-                        </div>
-                        <div id="calcResult" class="result" style="display: none;">
-                            <div class="result-label">Result (mod 3329):</div>
-                            <div class="result-value" id="resultValue"></div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Performance Comparison -->
-                <div class="demo-section">
-                    <h2>Performance</h2>
-                    <p>Criterion measurements on Apple M5, q = 3329, n = 256. These are
-                       <strong>native</strong> figures; the demo above runs the portable i64 kernel
-                       compiled to WebAssembly and will be substantially slower.</p>
-                    <table class="performance-table">
-                        <thead>
-                            <tr>
-                                <th>Operation</th>
-                                <th>Variable-time</th>
-                                <th>Constant-time</th>
-                                <th>Before this work</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <tr>
-                                <td>Forward NTT (256 coefficients)</td>
-                                <td><strong>176 ns</strong></td>
-                                <td><strong>177 ns</strong></td>
-                                <td>579 / 2810 ns</td>
-                            </tr>
-                            <tr>
-                                <td>Inverse NTT</td>
-                                <td><strong>239 ns</strong></td>
-                                <td><strong>239 ns</strong></td>
-                                <td>787 / 3014 ns</td>
-                            </tr>
-                            <tr>
-                                <td>Polynomial multiply (NTT)</td>
-                                <td><strong>503 ns</strong></td>
-                                <td><strong>504 ns</strong></td>
-                                <td>2288 / 11338 ns</td>
-                            </tr>
-                            <tr>
-                                <td>Polynomial add / subtract</td>
-                                <td><strong>63 ns</strong></td>
-                                <td><strong>63 ns</strong></td>
-                                <td>65 / 245 ns</td>
-                            </tr>
-                            <tr>
-                                <td>Scalar add / multiply</td>
-                                <td><strong>0.39 / 0.55 ns</strong></td>
-                                <td><strong>0.64 / 0.78 ns</strong></td>
-                                <td>&mdash;</td>
-                            </tr>
-                        </tbody>
-                    </table>
-                    <p style="margin-top: 12px;">The constant-time column matches the variable-time
-                       column because they are the same code &mdash; branchless straight-line
-                       arithmetic needs no optimisation barriers.</p>
-
-                    <h3 style="margin-top: 20px;">Full ML-KEM-512 session</h3>
-                    <table class="performance-table">
-                        <thead>
-                            <tr>
-                                <th>Phase</th>
-                                <th>Moduletto (NEON i16)</th>
-                                <th>LibOQS 0.16.0</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <tr><td>Key generation</td><td><strong>4.07 &micro;s</strong></td><td>4.72 &micro;s</td></tr>
-                            <tr><td>Encapsulation</td><td><strong>3.84 &micro;s</strong></td><td>5.25 &micro;s</td></tr>
-                            <tr><td>Decapsulation</td><td><strong>5.80 &micro;s</strong></td><td>6.22 &micro;s</td></tr>
-                            <tr><td><strong>Total</strong></td><td><strong>13.7&ndash;14.1 &micro;s</strong></td><td>16.19 &micro;s</td></tr>
-                        </tbody>
-                    </table>
-                    <p style="margin-top: 12px;">LibOQS was rebuilt from source and re-measured on the
-                       same machine in the same session. Both implementations pass the same NIST ACVP
-                       vectors, so this compares like with like.</p>
-                </div>
-
-                <!-- Examples - Single Column Layout -->
-                <div class="demo-section">
-                    <h2>Cryptography Examples</h2>
-
-                    <div class="demo-card">
-                        <h3>🔑 Key Generation</h3>
-                        <p>Simulate Kyber-512 key generation component using actual WASM functions</p>
-                        <button onclick="runKeyGenExample()" id="keyGenBtn">Run Example</button>
-                        <pre id="keyGenResult"></pre>
-                    </div>
-
-                    <div class="demo-card">
-                        <h3>🔄 NTT Transform</h3>
-                        <p>Number Theoretic Transform for fast polynomial multiplication - calls actual WASM NTT implementation</p>
-                        <button onclick="runNTTExample()" id="nttBtn">Run Example</button>
-                        <pre id="nttResult"></pre>
-                    </div>
-
-                    <div class="demo-card">
-                        <h3>⚡ Performance Test</h3>
-                        <p>Benchmark actual WASM modular operations</p>
-                        <button onclick="runPerfTest()" id="perfBtn">Run Test</button>
-                        <pre id="perfResult"></pre>
-                    </div>
-                </div>
-
-                <!-- About -->
-                <div class="demo-section">
-                    <h2>About Moduletto Native Smart</h2>
-
-                    <div class="highlight">
-                        <p><strong>FIPS 203 conformant.</strong> The ML-KEM-512 implementation is
-                        validated against the official NIST ACVP known-answer vectors &mdash; 25 keyGen,
-                        25 encapsulation and 10 decapsulation cases (including modified-ciphertext
-                        rejection), run against all three backends on every build. A self-consistency
-                        check cannot establish conformance: an implementation can encapsulate and
-                        decapsulate in agreement with itself and still not be ML-KEM.</p>
-                    </div>
-
-                    <p style="margin-top: 15px;"><strong>What makes it fast:</strong></p>
-                    <ul style="margin-left: 30px; margin-top: 10px; line-height: 1.8;">
-                        <li><strong>Lazy reduction</strong> &mdash; with q = 3329 in a 64-bit register
-                            there are ~50 spare bits, so the NTT keeps coefficients in a redundant
-                            centred form through all seven layers and canonicalises once at the end.
-                            Only multiplies are reduced, by a branchless rounding Barrett step.</li>
-                        <li><strong>Constant-time at no cost</strong> &mdash; the kernel is straight-line
-                            arithmetic with no data-dependent branch and no conditional move, so the
-                            <code>ct_*</code> transforms are the same code as the variable-time ones and
-                            run at the same speed. No optimisation barrier is required.</li>
-                        <li><strong>Vectorised NTT on ARM64</strong> &mdash; native builds narrow to
-                            int16 and run eight Montgomery butterflies per NEON instruction, all seven
-                            layers included. This page does not use that path; see below.</li>
-                        <li><strong>Two-lane Keccak</strong> &mdash; native builds drive two independent
-                            SHAKE sponges through the ARMv8.2 SHA3 instructions at once, since those
-                            operate on 128-bit vectors holding two Keccak lanes.</li>
-                        <li><strong>Machine-checked proofs</strong> &mdash; the Barrett reductions,
-                            constant-time primitives and NTT correctness carry Coq developments in
-                            <code>proofs/</code>.</li>
-                    </ul>
-
-                    <div class="highlight" style="margin-top: 15px;">
-                        <p><strong>What you are actually running here.</strong> This page is compiled to
-                        <code>wasm32-unknown-unknown</code>, which has no NEON, so it exercises the
-                        <em>portable i64 kernel</em> &mdash; the same code path a non-ARM64 native build
-                        takes. Expect it to be several times slower than the figures quoted for Apple
-                        Silicon, and slower again for running inside a JavaScript engine. The
-                        results match the native ones bit for bit, which makes this an
-                        independent cross-target check of the same arithmetic.</p>
-                    </div>
-
-                    <p style="margin-top: 15px;"><strong>Native reference figures</strong>
-                        (Apple M5, Criterion, q = 3329, n = 256):</p>
-                    <ul style="margin-left: 30px; margin-top: 10px; line-height: 1.8;">
-                        <li>Forward NTT <strong>176 ns</strong>, inverse NTT <strong>239 ns</strong>,
-                            NTT multiply <strong>503 ns</strong> &mdash; identical variable-time and
-                            constant-time</li>
-                        <li>Polynomial add / subtract <strong>63 ns</strong> (L1-bandwidth bound)</li>
-                        <li>Full ML-KEM-512 session (keygen + encaps + decaps)
-                            <strong>13.7&ndash;14.1 &micro;s</strong>, against 16.19 &micro;s for
-                            LibOQS 0.16.0 re-measured on the same machine &mdash; both passing the
-                            same NIST vectors</li>
-                    </ul>
-
-                    <p style="margin-top: 15px;"><strong>Features:</strong></p>
-                    <ul style="margin-left: 30px; margin-top: 10px; line-height: 1.8;">
-                        <li><strong>Constant-time operations</strong> &mdash; side-channel resistant,
-                            with <code>subtle</code> optimisation barriers on the scalar primitives</li>
-                        <li><strong>Type-safe modulus</strong> &mdash; the modulus lives in the type, so
-                            mixing two of them is a compile error</li>
-                        <li><strong>Zero heap allocations</strong> &mdash; stack memory only</li>
-                        <li><strong>no_std compatible</strong> &mdash; twiddle tables are built by const
-                            evaluation rather than lazily at runtime, so the NTT needs no allocator and
-                            no <code>std</code></li>
-                    </ul>
-
-                    <p style="margin-top: 15px;"><strong>Use Cases:</strong></p>
-                    <ul style="margin-left: 30px; margin-top: 10px; line-height: 1.8;">
-                        <li>Post-quantum cryptography (ML-KEM / Kyber-512, Dilithium)</li>
-                        <li>Lattice-based encryption schemes</li>
-                        <li>Zero-knowledge proofs</li>
-                        <li>Secure multiparty computation</li>
-                    </ul>
-                </div>
+        <section id="kem">
+            <h2>Key encapsulation: ML-KEM</h2>
+            <p class="what">The receiver generates a key pair and publishes the encapsulation key.
+                The sender encapsulates against it, which yields a ciphertext and a shared secret.
+                The receiver decapsulates the ciphertext to the same secret. A tampered ciphertext
+                is not an error: decapsulation returns an unrelated secret (implicit rejection).</p>
+            <div class="row">
+                <label>Parameter set <select id="kem-set"></select></label>
+                <button id="kem-keygen">1. Generate key pair</button>
+                <button id="kem-encaps" disabled>2. Encapsulate</button>
+                <button id="kem-decaps" disabled>3. Decapsulate</button>
+                <button id="kem-tamper" class="secondary" disabled>Flip one ciphertext bit</button>
             </div>
-        </div>
-    </div>
+            <pre class="out" id="kem-out" aria-live="polite"></pre>
+        </section>
 
-    <script type="module">
-        import init, * as moduletto from './pkg/moduletto.js';
+        <section id="sig">
+            <h2>Signatures: ML-DSA and SLH-DSA</h2>
+            <p class="what">Pure signing with a context string of at most 255 bytes. Hedged signing
+                mixes in fresh randomness; deterministic signing gives the same signature for the
+                same key, message and context. Edit the message or context after signing and verify
+                again to see the signature rejected.</p>
+            <div class="row">
+                <label>Parameter set <select id="sig-set"></select></label>
+                <label><input type="checkbox" id="sig-det"> Deterministic</label>
+            </div>
+            <label for="sig-msg">Message</label>
+            <textarea id="sig-msg">The release ships at noon.</textarea>
+            <div class="row">
+                <label>Context <input type="text" id="sig-ctx" value="moduletto-demo"></label>
+                <button id="sig-keygen">1. Generate key pair</button>
+                <button id="sig-sign" disabled>2. Sign</button>
+                <button id="sig-verify" disabled>3. Verify</button>
+                <button id="sig-tamper" class="secondary" disabled>Flip one signature bit</button>
+            </div>
+            <pre class="out" id="sig-out" aria-live="polite"></pre>
+            <p class="note">SLH-DSA-SHAKE-256s trades signing time for a smaller signature. Expect
+                key generation and signing to take seconds here; they run in a worker, so the page
+                stays usable.</p>
+        </section>
 
-        try {
-            // Initialize WASM
-            await init();
+        <section id="seal">
+            <h2>KEM/DEM encryption: ML-KEM-768 with AES-256-GCM</h2>
+            <p class="what">The browser counterpart of <code>examples/hybrid_pq_aes.rs</code>:
+                ML-KEM establishes a 256-bit secret, which the page uses as the AES-256-GCM key
+                through WebCrypto. The recipient decapsulates and decrypts.</p>
+            <label for="seal-msg">Plaintext</label>
+            <textarea id="seal-msg">Post-quantum key establishment, symmetric bulk encryption.</textarea>
+            <div class="row">
+                <button id="seal-run">Encrypt and decrypt</button>
+            </div>
+            <pre class="out" id="seal-out" aria-live="polite"></pre>
+            <p class="note">This construction is unauthenticated. A valid GCM tag shows that the
+                ciphertext was made for this key and not altered, not who made it. It is also not a
+                post-quantum/traditional hybrid: there is no ECDH contribution. Use a protocol such
+                as hybrid TLS 1.3 or PQXDH for transport or messaging.</p>
+        </section>
 
-            // Make moduletto available globally
-            window.moduletto = moduletto;
+        <section id="kat">
+            <h2>Known answers</h2>
+            <p class="what">Every language binding checks the same answers
+                (<code>bindings/kat.json</code>). For each set, the page generates a key pair from
+                the seed <code>seed[i] = i</code>; for signatures it also signs the message
+                “moduletto” deterministically under the context “kat”. The SHA-256 of the outputs
+                must match the value the native library produces.</p>
+            <div class="row">
+                <button id="kat-run">Run the known-answer check</button>
+            </div>
+            <div class="scroll">
+                <table>
+                    <thead><tr><th>Set</th><th>SHA-256 computed here</th><th>Result</th><th>Time</th></tr></thead>
+                    <tbody id="kat-body"></tbody>
+                </table>
+            </div>
+        </section>
 
-            // Hide loading, show content
-            document.getElementById('loading').style.display = 'none';
-            document.getElementById('main-content').style.display = 'block';
+        <section id="arith">
+            <h2>Arithmetic and NTT (q = 3329, n = 256)</h2>
+            <p class="what">The layer under ML-KEM: arithmetic modulo 3329 and the number theoretic
+                transform over polynomials of 256 coefficients.</p>
+            <div class="row">
+                <input type="number" id="calc-a" value="1234" aria-label="First operand">
+                <select id="calc-op" aria-label="Operation">
+                    <option value="mod_add">a + b</option>
+                    <option value="mod_sub">a − b</option>
+                    <option value="mod_mul">a × b</option>
+                    <option value="mod_neg">−a</option>
+                    <option value="mod_inverse">a⁻¹ (variable-time)</option>
+                    <option value="mod_pow">a ^ b (variable-time)</option>
+                </select>
+                <input type="number" id="calc-b" value="5678" aria-label="Second operand">
+                <button id="calc-run">Compute mod 3329</button>
+            </div>
+            <pre class="out" id="calc-out" aria-live="polite"></pre>
+            <div class="row">
+                <button id="ntt-run">NTT round trip and multiplication cross-check</button>
+                <button id="arith-perf" class="secondary">Time the arithmetic</button>
+            </div>
+            <pre class="out" id="ntt-out" aria-live="polite"></pre>
+        </section>
 
-            console.log('Moduletto WASM initialized successfully!');
-            console.log('Available functions:', Object.keys(moduletto));
-        } catch (e) {
-            document.getElementById('loading').innerHTML = `
-                <p style="color: #f44336;">❌ Failed to load WASM module</p>
-                <p style="margin-top: 10px;">Error: ${e.message}</p>
-                <p style="margin-top: 10px;">Make sure you've built the WASM package:</p>
-                <pre style="text-align: left; max-width: 500px; margin: 10px auto;">cd ../..\n./examples/wasm_demo/build.sh</pre>
-            `;
-            console.error('Failed to initialize WASM:', e);
-        }
-    </script>
+        <section id="bench">
+            <h2>Benchmark in this browser</h2>
+            <p class="what">Mean time of one call, measured inside the worker so that message
+                passing is excluded. Key generation and hedged signing include the call to
+                <code>Crypto.getRandomValues</code>. ML-DSA signing time varies from signature to
+                signature because of its rejection loop.</p>
+            <div class="row">
+                <button id="bench-run">Run the benchmark</button>
+                <label><input type="checkbox" id="bench-slow"> Include SLH-DSA-SHAKE-256s (slow)</label>
+            </div>
+            <div class="scroll">
+                <table>
+                    <thead><tr><th>Set</th><th>Key generation</th><th>Encapsulate / sign</th><th>Decapsulate / verify</th></tr></thead>
+                    <tbody id="bench-body"></tbody>
+                </table>
+            </div>
+            <p class="note">These figures describe this browser on this machine. They are not
+                comparable with the native figures in the repository's README, which were measured
+                with Criterion on an Apple M5 with the NEON backend.</p>
+        </section>
 
-    <script>
-        function calculate() {
-            const num1 = parseInt(document.getElementById('num1').value);
-            const num2 = parseInt(document.getElementById('num2').value);
-            const operation = document.getElementById('operation').value;
-            const resultDiv = document.getElementById('calcResult');
+        <section id="about">
+            <h2>What runs here</h2>
+            <ul>
+                <li><strong>The same library.</strong> The exports are the crate's
+                    <code>wasm</code> feature (<code>src/wasm.rs</code> and
+                    <code>src/wasm/pq.rs</code>), the build the TypeScript package wraps. The known
+                    answers above tie its output to the native build's.</li>
+                <li><strong>The portable backend.</strong> <code>wasm32</code> has no NEON and no
+                    FEAT_SHA3, so this build uses the scalar i64 kernel and the scalar Keccak. The
+                    AArch64 <code>PSTATE.DIT</code> guard of the native library does not exist
+                    here.</li>
+                <li><strong>Constant time is not shown for this target.</strong> The source is
+                    branchless on secrets, but the repository's timing evidence (dudect, the
+                    Valgrind check and the DIT code-generation check) covers native builds. What a
+                    JavaScript engine's compiler does with the WebAssembly is outside it.</li>
+                <li><strong>Randomness.</strong> Key generation, encapsulation and hedged signing
+                    draw from <code>Crypto.getRandomValues</code> through <code>getrandom</code>.</li>
+                <li><strong>Secrets in memory.</strong> The module wipes its own buffers in
+                    WebAssembly memory. The <code>Uint8Array</code> copies that JavaScript receives
+                    belong to the caller. This page overwrites the ones it replaces, which
+                    JavaScript does not guarantee to be effective, and the copies made when values
+                    pass between the worker and the page are not wiped at all.</li>
+                <li><strong>Not provided.</strong> The internal interfaces
+                    (<code>sign_internal</code>, <code>encaps_derand</code>), the pre-hash variants
+                    and the SHA2 parameter sets of SLH-DSA are not exported.</li>
+            </ul>
+        </section>
+    </main>
 
-            if (!window.moduletto) {
-                alert('WASM module not loaded yet');
-                return;
-            }
+    <footer>
+        Moduletto is licensed under MIT or Apache-2.0. This page is a demonstration, not a
+        reviewed application: do not paste real keys into it.
+    </footer>
 
-            try {
-                let result;
-
-                switch(operation) {
-                    case 'add':
-                        result = moduletto.mod_add(num1, num2);
-                        break;
-                    case 'subtract':
-                        result = moduletto.mod_sub(num1, num2);
-                        break;
-                    case 'multiply':
-                        result = moduletto.mod_mul(num1, num2);
-                        break;
-                    case 'inverse':
-                        result = moduletto.mod_inverse(num1);
-                        if (result === -1) throw new Error('No inverse exists (gcd != 1)');
-                        break;
-                    case 'power':
-                        result = moduletto.mod_pow(num1, num2);
-                        break;
-                }
-
-                document.getElementById('resultValue').textContent = `${result}`;
-                resultDiv.classList.remove('error');
-                resultDiv.style.display = 'block';
-            } catch (e) {
-                document.getElementById('resultValue').textContent = `Error: ${e.message}`;
-                resultDiv.classList.add('error');
-                resultDiv.style.display = 'block';
-            }
-        }
-
-        function runKeyGenExample() {
-            if (!window.moduletto) {
-                alert('WASM module not loaded yet');
-                return;
-            }
-
-            const btn = document.getElementById('keyGenBtn');
-            btn.disabled = true;
-            btn.textContent = 'Running...';
-
-            try {
-                // Create random polynomials (simulating key generation)
-                const secretPoly = [];
-                const errorPoly = [];
-
-                for (let i = 0; i < 256; i++) {
-                    secretPoly[i] = Math.floor(Math.random() * 3329);
-                    errorPoly[i] = Math.floor(Math.random() * 3329);
-                }
-
-                // Use actual WASM polynomial addition
-                const publicPoly = moduletto.poly_add(secretPoly, errorPoly);
-
-                // Format polynomial for display (16 coefficients per line)
-                const formatPoly = (poly) => {
-                    const lines = [];
-                    for (let i = 0; i < poly.length; i += 16) {
-                        const chunk = poly.slice(i, i + 16);
-                        lines.push(`  [${i.toString().padStart(3)}]: ${chunk.join(', ')}`);
-                    }
-                    return lines.join('\n');
-                };
-
-                const result = `Kyber-512 Key Generation Component (ACTUAL WASM)
-===========================================
-
-Modulus (q):        ${moduletto.kyber_modulus()}
-Polynomial degree:  ${moduletto.kyber_degree()}
-Security level:     ~128-bit quantum
-
-Operations performed (using WASM):
-  1. Generate random polynomial (secret): 256 coefficients
-  2. Generate random polynomial (error): 256 coefficients
-  3. Add polynomials using WASM poly_add()
-  4. All operations modulo ${moduletto.kyber_modulus()}
-
-Secret polynomial (all 256 coefficients):
-${formatPoly(secretPoly)}
-
-Public polynomial (secret + error mod ${moduletto.kyber_modulus()}):
-${formatPoly(publicPoly)}
-
-✅ All computations done in WASM (Rust i64)
-⚡ Native reference: 63 ns per polynomial add/sub (this runs in wasm)
-🛡️ Constant-time: Side-channel resistant`;
-
-                document.getElementById('keyGenResult').textContent = result;
-            } catch (e) {
-                document.getElementById('keyGenResult').textContent = `Error: ${e.message}\n\nStack: ${e.stack}`;
-            } finally {
-                btn.disabled = false;
-                btn.textContent = 'Run Example';
-            }
-        }
-
-        function runNTTExample() {
-            if (!window.moduletto) {
-                alert('WASM module not loaded yet');
-                return;
-            }
-
-            const btn = document.getElementById('nttBtn');
-            btn.disabled = true;
-            btn.textContent = 'Running...';
-
-            try {
-                // Create a test polynomial with random values
-                const polyCoeffs = [];
-                for (let i = 0; i < 256; i++) {
-                    polyCoeffs[i] = Math.floor(Math.random() * 100);
-                }
-
-                const start = performance.now();
-
-                // Forward NTT using actual WASM function
-                const nttPoly = moduletto.poly_ntt(polyCoeffs);
-
-                // Inverse NTT using actual WASM function
-                const recoveredPoly = moduletto.poly_intt(nttPoly);
-
-                const nttTime = performance.now() - start;
-
-                // Check if roundtrip works
-                let roundtripCorrect = true;
-                for (let i = 0; i < Math.min(10, 256); i++) {
-                    if (Math.abs(polyCoeffs[i] - recoveredPoly[i]) > 1) {
-                        roundtripCorrect = false;
-                        break;
-                    }
-                }
-
-                const result = `Number Theoretic Transform (ACTUAL WASM)
-===========================================
-
-Original polynomial (first 10 coeffs):
-  [${Array.from(polyCoeffs.slice(0, 10)).join(', ')}]
-
-Forward NTT using moduletto.poly_ntt():
-  Transforms to frequency domain
-  Enables fast O(n log n) polynomial multiplication
-
-After NTT (first 10 coeffs):
-  [${Array.from(nttPoly.slice(0, 10)).join(', ')}]
-
-Inverse NTT using moduletto.poly_intt():
-  Recovers original polynomial
-  Applies n^(-1) scaling factor
-
-Recovered polynomial (first 10 coeffs):
-  [${Array.from(recoveredPoly.slice(0, 10)).join(', ')}]
-
-Roundtrip verification: ${roundtripCorrect ? '✅ PASSED' : '❌ FAILED'}
-Time for NTT + INTT: ${nttTime.toFixed(3)} ms
-
-✅ Using actual Rust NTT implementation via WASM
-⚡ Full 256-coefficient transform
-🔢 All operations mod ${moduletto.kyber_modulus()}`;
-
-                document.getElementById('nttResult').textContent = result;
-            } catch (e) {
-                document.getElementById('nttResult').textContent = `Error: ${e.message}\n\nStack: ${e.stack}`;
-            } finally {
-                btn.disabled = false;
-                btn.textContent = 'Run Example';
-            }
-        }
-
-        function runPerfTest() {
-            if (!window.moduletto) {
-                alert('WASM module not loaded yet');
-                return;
-            }
-
-            const btn = document.getElementById('perfBtn');
-            btn.disabled = true;
-            btn.textContent = 'Running...';
-
-            try {
-                const iterations = 100000;
-
-                // Test WASM modular addition
-                const addTime = moduletto.perf_test_add(iterations);
-
-                // Test WASM modular multiplication
-                const multTime = moduletto.perf_test_mul(iterations);
-
-                // Test polynomial operations
-                const poly1 = [];
-                const poly2 = [];
-                for (let i = 0; i < 256; i++) {
-                    poly1[i] = Math.floor(Math.random() * 3329);
-                    poly2[i] = Math.floor(Math.random() * 3329);
-                }
-
-                const polyIterations = 1000;
-                const polyStart = performance.now();
-                for (let i = 0; i < polyIterations; i++) {
-                    moduletto.poly_add(poly1, poly2);
-                }
-                const polyTime = performance.now() - polyStart;
-
-                const result = `Performance Benchmark (ACTUAL WASM)
-===========================================
-
-✅ All operations use Rust WASM implementation
-
-Coefficient Operations (${iterations.toLocaleString()} iterations):
-
-Modular Addition (mod 3329):
-  Total time: ${addTime.toFixed(2)} ms
-  Per operation: ${(addTime * 1000000 / iterations).toFixed(2)} ns
-  Throughput: ${(iterations / (addTime / 1000)).toLocaleString()} ops/sec
-
-Modular Multiplication (mod 3329):
-  Total time: ${multTime.toFixed(2)} ms
-  Per operation: ${(multTime * 1000000 / iterations).toFixed(2)} ns
-  Throughput: ${(iterations / (multTime / 1000)).toLocaleString()} ops/sec
-
-Polynomial Operations (${polyIterations.toLocaleString()} iterations, 256 coeffs):
-
-Polynomial Addition via WASM:
-  Total time: ${polyTime.toFixed(2)} ms
-  Per operation: ${(polyTime * 1000000 / polyIterations).toFixed(2)} ns
-  Throughput: ${(polyIterations / (polyTime / 1000)).toLocaleString()} poly/sec
-
-Native Rust, same operations (Apple M5, Criterion):
-  • Coefficient add: 0.39 ns
-  • Coefficient mul: 0.55 ns
-  • Polynomial add (256): 63 ns
-
-Note: this build is the portable i64 kernel compiled to wasm32 —
-     no NEON — plus JS↔WASM crossing overhead on every call.`;
-
-                document.getElementById('perfResult').textContent = result;
-            } catch (e) {
-                document.getElementById('perfResult').textContent = `Error: ${e.message}\n\nStack: ${e.stack}`;
-            } finally {
-                btn.disabled = false;
-                btn.textContent = 'Run Test';
-            }
-        }
-    </script>
+    <script type="module" src="./demo.js"></script>
 </body>
 </html>
