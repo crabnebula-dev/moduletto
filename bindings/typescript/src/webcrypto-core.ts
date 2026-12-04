@@ -20,8 +20,7 @@
  * Method names, parameter names, key formats, key usages and error names
  * follow the WICG draft "Modern Algorithms in the Web Cryptography API",
  * which is also what Node.js implements for ML-KEM and ML-DSA. The types
- * of the platform's side are those of `node:crypto`, which the DOM types
- * of a browser build match in structure. Where the
+ * of the platform's side are the project's own (see `webcrypto-platform.ts`). Where the
  * draft leaves a choice, the comments below say which one was taken.
  *
  * Keys of the moduletto algorithms are `ModulettoCryptoKey` objects, not the
@@ -30,9 +29,9 @@
  * they cannot be structured-cloned or wrapped.
  */
 
-import type { webcrypto } from "node:crypto";
+import type * as webcrypto from "./webcrypto-platform.js";
 import type { Backend } from "./core.js";
-import { environment, type BackendName } from "./webcrypto-env.js";
+import type { BackendName, Environment } from "./webcrypto-env.js";
 import { kems, signatures } from "./sets.js";
 
 // ── Names and types ─────────────────────────────────────────────────────────
@@ -472,7 +471,7 @@ export function wipeKey(key: ModulettoCryptoKey): void {
 // ── The SubtleCrypto of moduletto ───────────────────────────────────────────
 
 /** The methods of `SubtleCrypto` that take a key or keys of the platform. */
-const DELEGATED = ["encrypt", "decrypt", "digest", "deriveBits", "deriveKey", "wrapKey", "unwrapKey"] as const;
+const DELEGATED = ["encrypt", "decrypt", "digest", "deriveBits", "deriveKey"] as const;
 
 const OPERATIONS = {
   kem: ["generateKey", "importKey", "exportKey", "getPublicKey", "encapsulateKey", "encapsulateBits", "decapsulateKey", "decapsulateBits"],
@@ -567,6 +566,24 @@ export interface PostQuantumSubtleCrypto {
     key: ModulettoCryptoKey<N, "private">,
     keyUsages: readonly ModulettoKeyUsage<N>[],
   ): Promise<ModulettoCryptoKey<N, "public">>;
+
+  /** `exportKey` in `format`, encrypted under a key of the platform. */
+  wrapKey(
+    format: ModulettoKeyFormat,
+    key: ModulettoCryptoKey,
+    wrappingKey: webcrypto.CryptoKey,
+    wrapAlgorithm: webcrypto.WrapAlgorithm,
+  ): Promise<ArrayBuffer>;
+
+  unwrapKey<N extends ModulettoAlgorithmName>(
+    format: ModulettoKeyFormat,
+    wrappedKey: webcrypto.BufferSource,
+    unwrappingKey: webcrypto.CryptoKey,
+    unwrapAlgorithm: webcrypto.WrapAlgorithm,
+    unwrappedKeyAlgorithm: ModulettoAlgorithmIdentifier<N>,
+    extractable: boolean,
+    keyUsages: readonly ModulettoKeyUsage<N>[],
+  ): Promise<ModulettoCryptoKey<N>>;
 }
 
 /** `A`, unless it names an algorithm of moduletto. */
@@ -695,15 +712,79 @@ class Subtle {
     if (args.some(isModulettoKey)) {
       fail("NotSupportedError", `${method} does not take a key of a moduletto algorithm`);
     }
-    if (method === "unwrapKey" && this.#setOf(args[4]) !== undefined) {
-      fail("NotSupportedError", "unwrapKey cannot produce a key of a moduletto algorithm");
-    }
-    const subtle = this.#platform.subtle as unknown as PlatformSubtle;
+    const subtle = this.#platformSubtle();
     const f = subtle[method];
     if (typeof f !== "function") {
       fail("NotSupportedError", `this platform's SubtleCrypto has no ${method}`);
     }
     return f.apply(subtle, args as unknown[]);
+  }
+
+  /** The platform's SubtleCrypto, which a page in an insecure context lacks. */
+  #platformSubtle(): PlatformSubtle {
+    const subtle = this.#platform.subtle as unknown as PlatformSubtle | undefined;
+    if (subtle === undefined || subtle === null) {
+      fail("NotSupportedError", "the platform has no SubtleCrypto here: a web page needs a secure context (HTTPS or localhost)");
+    }
+    return subtle;
+  }
+
+  // wrapKey is exportKey and then encryption under the wrapping key, which
+  // only the platform can do, and only to a key of its own. The exported
+  // bytes therefore travel as an HMAC key, the one kind of key that holds
+  // any bytes and exports them unchanged.
+  static readonly #CARRIER = { name: "HMAC", hash: "SHA-256" };
+
+  async wrapKey(format: string, key: unknown, wrappingKey: unknown, wrapAlgorithm: unknown): Promise<unknown> {
+    if (isModulettoKey(wrappingKey)) {
+      fail("InvalidAccessError", "a key of a moduletto algorithm cannot wrap a key");
+    }
+    if (!isModulettoKey(key)) {
+      return this.#delegate("wrapKey", [format, key, wrappingKey, wrapAlgorithm]);
+    }
+    const exported = await this.exportKey(format, key);
+    const data = format === "jwk" ? new TextEncoder().encode(JSON.stringify(exported)) : new Uint8Array(exported as ArrayBuffer);
+    const subtle = this.#platformSubtle();
+    try {
+      const carrier = await subtle["importKey"]!.call(subtle, "raw", data, Subtle.#CARRIER, true, ["sign"]);
+      return await subtle["wrapKey"]!.call(subtle, "raw", carrier, wrappingKey, wrapAlgorithm);
+    } finally {
+      data.fill(0);
+    }
+  }
+
+  async unwrapKey(
+    format: string,
+    wrappedKey: unknown,
+    unwrappingKey: unknown,
+    unwrapAlgorithm: unknown,
+    unwrappedKeyAlgorithm: unknown,
+    extractable: boolean,
+    keyUsages: readonly string[],
+  ): Promise<unknown> {
+    const args = [format, wrappedKey, unwrappingKey, unwrapAlgorithm, unwrappedKeyAlgorithm, extractable, keyUsages];
+    if (isModulettoKey(unwrappingKey)) {
+      fail("InvalidAccessError", "a key of a moduletto algorithm cannot unwrap a key");
+    }
+    if (this.#setOf(unwrappedKeyAlgorithm) === undefined) {
+      return this.#delegate("unwrapKey", args);
+    }
+    const subtle = this.#platformSubtle();
+    const carrier = await subtle["unwrapKey"]!.call(subtle, "raw", wrappedKey, unwrappingKey, unwrapAlgorithm, Subtle.#CARRIER, true, ["sign"]);
+    const data = new Uint8Array((await subtle["exportKey"]!.call(subtle, "raw", carrier)) as ArrayBuffer);
+    try {
+      let keyData: unknown = data;
+      if (format === "jwk") {
+        try {
+          keyData = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(data));
+        } catch {
+          fail("DataError", "the wrapped key is not a JWK");
+        }
+      }
+      return await this.importKey(format, keyData, unwrappedKeyAlgorithm, extractable, keyUsages);
+    } finally {
+      data.fill(0);
+    }
   }
 
   #random(length: number): Uint8Array {
@@ -1002,7 +1083,7 @@ class Subtle {
     extractable: boolean,
     keyUsages: readonly string[],
   ): Promise<webcrypto.CryptoKey> {
-    const subtle = this.#platform.subtle as unknown as PlatformSubtle;
+    const subtle = this.#platformSubtle();
     const importAs = (format: string): Promise<unknown> =>
       subtle["importKey"]!.call(subtle, format, secret, sharedKeyAlgorithm, extractable, keyUsages);
     try {
@@ -1091,41 +1172,60 @@ export interface ModulettoConfig {
   algorithms?: readonly ModulettoAlgorithmName[];
   /**
    * The WebCrypto implementation behind this one: it serves every other
-   * algorithm and is the source of randomness. Default: that of Node.js
+   * algorithm, and its `getRandomValues` gives the seeds of `generateKey`.
+   * (Encapsulation and hedged signing draw inside the backend: from the
+   * operating system, or in WebAssembly from `globalThis.crypto`.) Default: that of Node.js
    * (`webcrypto` of `node:crypto`), or `globalThis.crypto` in a browser.
    */
   platform?: webcrypto.Crypto;
+  /**
+   * Leave to `platform` every algorithm it has itself, as its static
+   * `SubtleCrypto.supports("generateKey", name)` reports: moduletto then
+   * serves only what is missing, and steps aside as platforms catch up. A
+   * platform without `supports` has none of them. Default: false.
+   */
+  preferPlatform?: boolean;
   /** Install the instance as `globalThis.crypto` at once. Default: false. */
   global?: boolean;
 }
 
 /**
  * A `Crypto` object that serves ML-KEM, ML-DSA and SLH-DSA from moduletto
- * and everything else from the platform.
+ * and everything else from the platform. The entry points export it as
+ * `Moduletto`, each with its own backend and platform.
  */
-export class Moduletto {
+export abstract class ModulettoCrypto {
   /** The `SubtleCrypto` of this object. */
   readonly subtle: ModulettoSubtleCrypto;
   /** The algorithms this instance serves from moduletto. */
   readonly algorithms: readonly ModulettoAlgorithmName[];
+  /**
+   * As `Crypto#getRandomValues`: from the platform, and with its type, so
+   * that the object passes where the platform's is expected.
+   */
+  readonly getRandomValues: webcrypto.Crypto["getRandomValues"];
 
   readonly #backend: Backend;
   readonly #platform: webcrypto.Crypto;
   #replaced: PropertyDescriptor | undefined;
   #installed = false;
 
-  constructor(config: ModulettoConfig = {}) {
+  protected constructor(config: ModulettoConfig, env: Environment) {
     const names = config.algorithms ?? algorithmNames;
-    const enabled = names.map((name) => {
+    let enabled = names.map((name) => {
       const set = SETS.find((s) => s.name === name);
       if (set === undefined) {
         throw new TypeError(`moduletto: "${name}" is not one of ${algorithmNames.join(", ")}`);
       }
       return set;
     });
-    const env = environment();
     this.#backend = env.backend(config.backend);
     this.#platform = config.platform ?? env.platform();
+    const platform = this.#platform;
+    this.getRandomValues = ((array: never) => platform.getRandomValues(array)) as webcrypto.Crypto["getRandomValues"];
+    if (config.preferPlatform === true) {
+      enabled = enabled.filter((set) => !this.#platformSupports("generateKey", set.name));
+    }
     this.algorithms = Object.freeze(enabled.map((s) => s.name));
     this.subtle = new Subtle(this.#backend, this.#platform, enabled) as unknown as ModulettoSubtleCrypto;
     if (config.global === true) {
@@ -1143,13 +1243,12 @@ export class Moduletto {
     return this.#backend.version();
   }
 
-  /** As `Crypto#getRandomValues`: from the platform. */
-  getRandomValues<T extends Exclude<NodeJS.TypedArray, Float32Array | Float64Array>>(array: T): T {
-    return this.#platform.getRandomValues(array);
-  }
-
   /** As `Crypto#randomUUID`: from the platform. */
   randomUUID(): ReturnType<webcrypto.Crypto["randomUUID"]> {
+    if (typeof this.#platform.randomUUID !== "function") {
+      // Browsers have it in secure contexts only.
+      fail("NotSupportedError", "the platform has no randomUUID here: a web page needs a secure context (HTTPS or localhost)");
+    }
     return this.#platform.randomUUID();
   }
 
@@ -1198,17 +1297,11 @@ export class Moduletto {
     algorithm: webcrypto.AlgorithmIdentifier,
     lengthOrAdditionalAlgorithm?: number | null | webcrypto.AlgorithmIdentifier,
   ): boolean {
-    // A static method that checks its receiver, so it is called on the
-    // constructor it came from.
-    const platformCtor = this.#platform.subtle.constructor as { supports?: (...args: unknown[]) => boolean };
-    const platformSupports =
-      typeof platformCtor.supports === "function"
-        ? (...args: unknown[]): boolean => platformCtor.supports!(...args)
-        : undefined;
+    const platformSupports = this.#platformSupports.bind(this);
     const name = (typeof algorithm === "string" ? algorithm : algorithm?.name)?.toLowerCase();
     const set = SETS.find((s) => s.name.toLowerCase() === name && this.algorithms.includes(s.name));
     if (set === undefined) {
-      return platformSupports?.(operation, algorithm, lengthOrAdditionalAlgorithm) ?? false;
+      return platformSupports(operation, algorithm, lengthOrAdditionalAlgorithm) ?? false;
     }
     if (!(OPERATIONS[set.kind === "kem" ? "kem" : "sig"] as readonly string[]).includes(operation)) {
       return false;
@@ -1216,9 +1309,22 @@ export class Moduletto {
     if ((operation === "encapsulateKey" || operation === "decapsulateKey") && lengthOrAdditionalAlgorithm != null) {
       // The shared key is the platform's to import. Without `supports`
       // there, only importing can tell.
-      return platformSupports?.("importKey", lengthOrAdditionalAlgorithm) ?? true;
+      return platformSupports("importKey", lengthOrAdditionalAlgorithm) ?? true;
     }
     return true;
+  }
+
+  /**
+   * The answer of the platform's static `SubtleCrypto.supports`, or
+   * undefined if it has none. The method checks its receiver, so it is
+   * called on the constructor it came from.
+   */
+  #platformSupports(...args: unknown[]): boolean | undefined {
+    const ctor = (this.#platform.subtle as { constructor?: { supports?: unknown } } | undefined)?.constructor;
+    if (typeof ctor?.supports !== "function") {
+      return undefined;
+    }
+    return Boolean(ctor.supports(...args));
   }
 
   get [Symbol.toStringTag](): string {

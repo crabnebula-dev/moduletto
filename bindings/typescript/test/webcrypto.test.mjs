@@ -14,6 +14,10 @@ const entry = await import(web ? "../dist/webcrypto-web.js" : "../dist/webcrypto
 const { Moduletto, ModulettoCryptoKey, algorithmNames, wipeKey } = entry;
 if (web) {
   assert.throws(() => new Moduletto(), /await init\(\)/);
+  assert.equal(entry.initialized(), false);
+  // A failed load is not kept: the next call tries again.
+  await assert.rejects(entry.init(new Uint8Array([0, 1, 2, 3])));
+  assert.throws(() => new Moduletto(), /await init\(\)/);
   await entry.init(readFileSync(new URL("../wasm/web/moduletto_bg.wasm", import.meta.url)));
 }
 await entry.init();
@@ -345,9 +349,8 @@ test("every other algorithm goes to the platform", async () => {
 
   // A moduletto key is not one the platform can take.
   const pair = await subtle.generateKey("ML-DSA-65", true, ["sign", "verify"]);
-  await rejects(subtle.wrapKey("pkcs8", pair.privateKey, kw, "AES-KW"), "NotSupportedError");
   await rejects(subtle.encrypt({ name: "AES-GCM", iv: new Uint8Array(12) }, pair.publicKey, data), "NotSupportedError");
-  await rejects(subtle.unwrapKey("pkcs8", wrapped, kw, "AES-KW", "ML-DSA-65", true, ["sign"]), "NotSupportedError");
+  await rejects(subtle.wrapKey("raw", aes, pair.publicKey, "AES-KW"), "InvalidAccessError");
   await assert.rejects(webcrypto.subtle.exportKey("raw-public", pair.publicKey));
 });
 
@@ -410,6 +413,95 @@ test("supports", () => {
   assert.equal(checked.supports("encapsulateKey", "ML-KEM-768", "AES-GCM"), true);
   assert.equal(checked.supports("encapsulateKey", "ML-KEM-768", "HMAC"), false);
   assert.equal(checked.supports("digest", "SHA-256"), false);
+});
+
+test("wrapKey and unwrapKey: a moduletto key under a key of the platform", async () => {
+  // How a private key is kept at rest: wrapped under a key that cannot be
+  // extracted, which the platform can store.
+  const gcm = await subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["wrapKey", "unwrapKey"]);
+  const kw = await subtle.generateKey({ name: "AES-KW", length: 256 }, false, ["wrapKey", "unwrapKey"]);
+  const iv = new Uint8Array(12);
+  for (const name of [...KEMS, ...SIGNATURES]) {
+    const isKem = KEMS.includes(name);
+    const usages = isKem ? ["decapsulateBits"] : ["sign"];
+    const pair = await subtle.generateKey(name, true, isKem ? ["encapsulateBits", "decapsulateBits"] : ["sign", "verify"]);
+    const raw = name.startsWith("SLH-") ? "raw-private" : "raw-seed";
+    for (const format of [raw, "pkcs8", "jwk"]) {
+      const wrapped = await subtle.wrapKey(format, pair.privateKey, gcm, { name: "AES-GCM", iv });
+      assert.ok(wrapped instanceof ArrayBuffer);
+      const back = await subtle.unwrapKey(format, wrapped, gcm, { name: "AES-GCM", iv }, name, true, usages);
+      assert.ok(back instanceof ModulettoCryptoKey);
+      assert.equal(back.type, "private");
+      assert.deepEqual(back.usages, usages);
+      assert.equal(hex(await subtle.exportKey(raw, back)), hex(await subtle.exportKey(raw, pair.privateKey)), `${name} ${format}`);
+      // It is the export that is encrypted, and nothing else.
+      const plain = await webcrypto.subtle.decrypt({ name: "AES-GCM", iv }, await webcrypto.subtle.importKey("raw", new Uint8Array(32), "AES-GCM", false, ["decrypt"]), wrapped).catch(() => null);
+      assert.equal(plain, null);
+    }
+    // AES-KW takes whole blocks of eight bytes: the raw formats are.
+    const viaKw = await subtle.wrapKey(raw, pair.privateKey, kw, "AES-KW");
+    const fromKw = await subtle.unwrapKey(raw, viaKw, kw, "AES-KW", { name }, false, usages);
+    assert.equal(fromKw.extractable, false);
+    // A public key wraps too.
+    const spki = await subtle.wrapKey("spki", pair.publicKey, gcm, { name: "AES-GCM", iv });
+    const pub = await subtle.unwrapKey("spki", spki, gcm, { name: "AES-GCM", iv }, name, true, isKem ? ["encapsulateBits"] : ["verify"]);
+    assert.equal(hex(await subtle.exportKey("raw-public", pub)), hex(await subtle.exportKey("raw-public", pair.publicKey)));
+  }
+
+  // The wrapped bytes are those the platform makes of the same export.
+  const pair = await subtle.generateKey("ML-KEM-768", true, ["decapsulateBits"]);
+  const seed = await subtle.exportKey("raw-seed", pair.privateKey);
+  const wrapped = await subtle.wrapKey("raw-seed", pair.privateKey, kw, "AES-KW");
+  const carrier = await webcrypto.subtle.importKey("raw", seed, { name: "HMAC", hash: "SHA-512" }, true, ["sign"]);
+  assert.equal(hex(wrapped), hex(await webcrypto.subtle.wrapKey("raw", carrier, kw, "AES-KW")));
+
+  const sealed = await subtle.generateKey("ML-DSA-65", false, ["sign"]);
+  await rejects(subtle.wrapKey("pkcs8", sealed.privateKey, gcm, { name: "AES-GCM", iv }), "InvalidAccessError");
+  await rejects(subtle.wrapKey("spki", pair.privateKey, gcm, { name: "AES-GCM", iv }), "InvalidAccessError");
+  await rejects(subtle.unwrapKey("raw-seed", wrapped, kw, "AES-KW", "ML-KEM-768", true, ["sign"]), "SyntaxError");
+  await rejects(subtle.unwrapKey("raw-seed", wrapped, kw, "AES-KW", "ML-KEM-768", true, ["decapsulateBits"]).then(() => subtle.unwrapKey("jwk", wrapped, kw, "AES-KW", "ML-KEM-768", true, ["decapsulateBits"])), "DataError");
+  await rejects(subtle.unwrapKey("raw-seed", wrapped, gcm, { name: "AES-GCM", iv }, "ML-KEM-768", true, ["decapsulateBits"]), "OperationError");
+  await rejects(subtle.unwrapKey("raw-seed", wrapped, pair.privateKey, "AES-KW", "ML-KEM-768", true, ["decapsulateBits"]), "InvalidAccessError");
+});
+
+test("preferPlatform leaves to the platform what it has", async () => {
+  class Has {
+    static supports(operation, algorithm) {
+      return this === Has && operation === "generateKey" && ["ML-KEM-768", "ML-DSA-65"].includes(algorithm);
+    }
+    async generateKey(algorithm) {
+      return { platform: algorithm };
+    }
+  }
+  const platform = { subtle: new Has(), getRandomValues: (a) => webcrypto.getRandomValues(a) };
+  const some = new Moduletto({ platform, preferPlatform: true });
+  assert.deepEqual(some.algorithms, algorithmNames.filter((n) => n !== "ML-KEM-768" && n !== "ML-DSA-65"));
+  assert.deepEqual(await some.subtle.generateKey("ML-KEM-768", true, ["decapsulateBits"]), { platform: "ML-KEM-768" });
+  assert.ok((await some.subtle.generateKey("ML-KEM-1024", true, ["decapsulateBits"])).privateKey instanceof ModulettoCryptoKey);
+  assert.deepEqual(new Moduletto({ platform }).algorithms, algorithmNames);
+  // A platform without `supports` has none of them.
+  const old = { subtle: {}, getRandomValues: platform.getRandomValues };
+  assert.deepEqual(new Moduletto({ platform: old, preferPlatform: true }).algorithms, algorithmNames);
+  // With the real platform, each algorithm is served by exactly one side.
+  const real = new Moduletto({ preferPlatform: true });
+  for (const name of algorithmNames) {
+    const native = typeof SubtleCrypto.supports === "function" && SubtleCrypto.supports("generateKey", name);
+    assert.equal(real.algorithms.includes(name), !native, name);
+    assert.equal(real.supports("generateKey", name), true, name);
+  }
+});
+
+test("a platform without SubtleCrypto: an insecure context", async () => {
+  const insecure = new Moduletto({ platform: { getRandomValues: (a) => webcrypto.getRandomValues(a) } });
+  const pair = await insecure.subtle.generateKey("ML-KEM-768", true, ["encapsulateBits", "encapsulateKey", "decapsulateBits"]);
+  const { sharedKey, ciphertext } = await insecure.subtle.encapsulateBits("ML-KEM-768", pair.publicKey);
+  assert.equal(hex(await insecure.subtle.decapsulateBits("ML-KEM-768", pair.privateKey, ciphertext)), hex(sharedKey));
+  const e = await insecure.subtle.digest("SHA-256", new Uint8Array(1)).catch((e) => e);
+  assert.equal(e.name, "NotSupportedError");
+  assert.match(e.message, /secure context/);
+  await rejects(insecure.subtle.encapsulateKey("ML-KEM-768", pair.publicKey, "AES-GCM", false, ["encrypt"]), "NotSupportedError");
+  assert.equal(insecure.supports("generateKey", "ML-KEM-768"), true);
+  assert.equal(insecure.supports("digest", "SHA-256"), false);
 });
 
 test("works where there is no SharedArrayBuffer", async () => {
