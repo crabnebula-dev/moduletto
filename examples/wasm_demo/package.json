@@ -1,0 +1,8 @@
+{
+  "name": "moduletto-wasm-demo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bench": "node bench.mjs"
+  }
+}

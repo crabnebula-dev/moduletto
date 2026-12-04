@@ -6,8 +6,8 @@
 //! modular arithmetic with the Kyber-512 modulus (3329).
 //!
 //! Inputs are reduced with [`ModN::ct_new`], which has no division: the demo
-//! is built with `opt-level = "z"`, where a `%` becomes a `rem_s` that the
-//! engine runs as a hardware divide. `mod_inverse` and `mod_pow` are
+//! can be built with `opt-level = "z"` (`build.sh --small`), where a `%`
+//! becomes a `rem_s` that the engine runs as a hardware divide. `mod_inverse` and `mod_pow` are
 //! variable-time by algorithm and say so.
 
 use crate::{ConstantTimeOps, KyberCoeff, ModN, NTTPoly, KYBER_N, KYBER_Q};
@@ -15,6 +15,15 @@ use wasm_bindgen::prelude::*;
 
 /// ML-KEM, ML-DSA and SLH-DSA: the safe API of the language bindings.
 pub mod pq;
+
+#[wasm_bindgen]
+extern "C" {
+    /// `performance.now()` of the global scope, which a window, a worker
+    /// and Node.js all have. `window.performance` would exist in the first
+    /// only.
+    #[wasm_bindgen(js_namespace = performance, js_name = now)]
+    fn performance_now() -> f64;
+}
 
 // Type alias for Kyber-512 modulus
 type Mod3329 = ModN<3329>;
@@ -232,20 +241,14 @@ pub fn perf_test_add(iterations: u32) -> f64 {
     let mut a = Mod3329::new(1234);
     let b = Mod3329::new(5678);
 
-    let start = web_sys::window()
-        .and_then(|w| w.performance())
-        .map(|p| p.now())
-        .unwrap_or(0.0);
+    let start = performance_now();
 
     // Accumulate to prevent optimization
     for _ in 0..iterations {
         a = a.ct_add(b);
     }
 
-    let end = web_sys::window()
-        .and_then(|w| w.performance())
-        .map(|p| p.now())
-        .unwrap_or(0.0);
+    let end = performance_now();
 
     // Use the result to prevent dead code elimination
     if a.is_zero() {
@@ -261,20 +264,14 @@ pub fn perf_test_mul(iterations: u32) -> f64 {
     let mut a = Mod3329::new(1234);
     let b = Mod3329::new(5678);
 
-    let start = web_sys::window()
-        .and_then(|w| w.performance())
-        .map(|p| p.now())
-        .unwrap_or(0.0);
+    let start = performance_now();
 
     // Accumulate to prevent optimization
     for _ in 0..iterations {
         a = a.ct_mul(b);
     }
 
-    let end = web_sys::window()
-        .and_then(|w| w.performance())
-        .map(|p| p.now())
-        .unwrap_or(0.0);
+    let end = performance_now();
 
     // Use the result to prevent dead code elimination
     if a.is_zero() {
