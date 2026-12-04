@@ -132,6 +132,8 @@ jobs:
           node scripts/build.mjs
           MODULETTO_BACKEND=native node --test test/*.test.mjs
           MODULETTO_BACKEND=wasm node --test test/*.test.mjs
+          # The browser entry point of the WebCrypto interface, in Node.js.
+          MODULETTO_ENTRY=web node --test test/webcrypto.test.mjs
       - name: WebAssembly benchmark as a smoke test of every export
         # One short sample per operation: bench.js checks each result before
         # timing it, including the arithmetic exports that no binding wraps.

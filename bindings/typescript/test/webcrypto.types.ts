@@ -10,7 +10,9 @@ import {
   type ModulettoCryptoKey,
   type ModulettoCryptoKeyPair,
   type ModulettoJsonWebKey,
+  init,
 } from "../src/webcrypto.js";
+import { Moduletto as WebModuletto, init as initWeb } from "../src/webcrypto-web.js";
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 function same<A, B>(_proof: Equal<A, B>): void {}
@@ -90,4 +92,11 @@ export async function checks(): Promise<void> {
   // @ts-expect-error not a backend
   new Moduletto({ backend: "openssl" });
   void [valid, received, random, uuid, supported];
+
+  // The browser entry point is the same interface, plus a real `init`.
+  same<typeof WebModuletto, typeof Moduletto>(true);
+  await init();
+  await initWeb(new Uint8Array(0));
+  // @ts-expect-error on Node.js there is nothing to pass
+  await init(new Uint8Array(0));
 }

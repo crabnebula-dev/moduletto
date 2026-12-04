@@ -41,7 +41,7 @@ the JavaScript, pass its URL or bytes: `await init(new URL("…/moduletto_bg.was
 
 ## WebCrypto interface
 
-`@crabnebula/moduletto/webcrypto` (Node.js) exports `Moduletto`, an object
+`@crabnebula/moduletto/webcrypto` (Node.js and browsers) exports `Moduletto`, an object
 with the members of the platform's `Crypto`: `subtle`, `getRandomValues` and
 `randomUUID`. Its `subtle` serves ML-KEM, ML-DSA and SLH-DSA from moduletto
 and passes every other algorithm to the platform's own WebCrypto, so it can
@@ -69,6 +69,23 @@ await crypto.subtle.verify(algorithm, dsa.publicKey, signature, data);   // true
 await crypto.subtle.digest("SHA-256", data);
 ```
 
+In a browser, a worker or a bundle the same import gives the WebAssembly
+build over `globalThis.crypto`, with one more step: `await init()` before the
+first `new Moduletto()`. On Node.js `init()` does nothing, so code that calls
+it runs on both.
+
+```ts
+import { init, Moduletto } from "@crabnebula/moduletto/webcrypto";
+
+await init();                                // or init(url | Response | bytes of moduletto_bg.wasm)
+new Moduletto({ global: true });             // crypto.subtle now has ML-KEM, ML-DSA and SLH-DSA
+```
+
+`@crabnebula/moduletto/webcrypto/web` names the browser build on any
+platform. Its typings take the platform's types from `node:crypto`, so a
+browser project that type-checks them needs `@types/node`; the DOM types of
+`Crypto` and `CryptoKey` match these in structure.
+
 Method names, parameter names, key formats, key usages and error names are
 those of the WICG draft
 [Modern Algorithms in the Web Cryptography API](https://wicg.github.io/webcrypto-modern-algos/),
@@ -87,7 +104,7 @@ which Node.js also implements for ML-KEM and ML-DSA from version 24.7.
 |---|---|---|
 | `backend` | `"native"` or `"wasm"` | `MODULETTO_BACKEND`, else native, else WebAssembly |
 | `algorithms` | The algorithm names moduletto serves; the rest go to the platform | all seven |
-| `platform` | The WebCrypto implementation behind this one, also the source of randomness | `webcrypto` of `node:crypto` |
+| `platform` | The WebCrypto implementation behind this one, also the source of randomness | `webcrypto` of `node:crypto`; in a browser, `globalThis.crypto` as it was at import |
 | `global` | Install as `globalThis.crypto` at once | `false` |
 
 `install()` and `uninstall()` do the same later. `supports(operation,

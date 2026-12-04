@@ -4,8 +4,19 @@
 import assert from "node:assert/strict";
 import { webcrypto } from "node:crypto";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
 import { kems, signatures } from "../dist/node.js";
-import { Moduletto, ModulettoCryptoKey, algorithmNames, wipeKey } from "../dist/webcrypto.js";
+
+// MODULETTO_ENTRY=web runs the same tests on the browser entry point, here
+// in Node.js: WebAssembly from wasm/web over `globalThis.crypto`.
+const web = process.env.MODULETTO_ENTRY === "web";
+const entry = await import(web ? "../dist/webcrypto-web.js" : "../dist/webcrypto.js");
+const { Moduletto, ModulettoCryptoKey, algorithmNames, wipeKey } = entry;
+if (web) {
+  assert.throws(() => new Moduletto(), /await init\(\)/);
+  await entry.init(readFileSync(new URL("../wasm/web/moduletto_bg.wasm", import.meta.url)));
+}
+await entry.init();
 
 const moduletto = new Moduletto();
 const subtle = moduletto.subtle;
@@ -24,7 +35,11 @@ test("the object has the shape of Crypto", () => {
   assert.ok(["native", "wasm"].includes(moduletto.backend));
   assert.equal(moduletto.getRandomValues(new Uint8Array(32)).length, 32);
   assert.match(moduletto.randomUUID(), /^[0-9a-f-]{36}$/);
-  if (process.env.MODULETTO_BACKEND) {
+  if (web) {
+    assert.equal(moduletto.backend, "wasm");
+    assert.equal(new Moduletto({ backend: "wasm" }).backend, "wasm");
+    assert.throws(() => new Moduletto({ backend: "native" }), /backend in a browser/);
+  } else if (process.env.MODULETTO_BACKEND) {
     assert.equal(moduletto.backend, process.env.MODULETTO_BACKEND);
   }
 });
@@ -395,6 +410,20 @@ test("supports", () => {
   assert.equal(checked.supports("encapsulateKey", "ML-KEM-768", "AES-GCM"), true);
   assert.equal(checked.supports("encapsulateKey", "ML-KEM-768", "HMAC"), false);
   assert.equal(checked.supports("digest", "SHA-256"), false);
+});
+
+test("works where there is no SharedArrayBuffer", async () => {
+  // As on a web page that is not cross-origin isolated.
+  const saved = globalThis.SharedArrayBuffer;
+  delete globalThis.SharedArrayBuffer;
+  try {
+    const pair = await subtle.generateKey("ML-DSA-65", false, ["sign", "verify"]);
+    const algorithm = { name: "ML-DSA-65", context: utf8("ctx") };
+    const signature = await subtle.sign(algorithm, pair.privateKey, utf8("m").buffer);
+    assert.equal(await subtle.verify(algorithm, pair.publicKey, signature, utf8("m")), true);
+  } finally {
+    globalThis.SharedArrayBuffer = saved;
+  }
 });
 
 test("install and uninstall replace globalThis.crypto", async () => {
