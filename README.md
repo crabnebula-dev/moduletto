@@ -1,6 +1,29 @@
 # Moduletto Native Smart
 
-Optimized rust-based modular arithmetic and NTT for lattice cryptography. Includes ML-KEM-512, ML-KEM-768 and ML-KEM-1024 (FIPS 203) with an ARM64 NEON-accelerated int16 NTT in constant time, pure ML-DSA-65 and ML-DSA-87 (FIPS 204) signatures, pure SLH-DSA-SHAKE-256s and SLH-DSA-SHAKE-256f (FIPS 205, the standardised SPHINCS+) signatures, as WASM, and with optional no_std. The `kem`, `dsa` and `slh` modules need the `std` feature (on by default); the no_std builds provide the modular arithmetic and NTT only.
+Moduletto is a post-quantum cryptography library in pure Rust. It provides
+ML-KEM key encapsulation (FIPS 203), ML-DSA lattice signatures (FIPS 204) and
+SLH-DSA hash-based signatures (FIPS 205, the standardised SPHINCS+), on top of
+its own modular arithmetic and NTT. CI runs the NIST ACVP vectors against
+every parameter set.
+
+- **A safe Rust API.** The library has no C code, and calling the `kem`,
+  `dsa` and `slh` modules needs no `unsafe`. Inside the library, `unsafe` is
+  limited to the NEON and SHA3 intrinsics, the AArch64 DIT register access,
+  unchecked construction of already-reduced values, the wiping of secrets,
+  optimisation barriers and the optional Valgrind hooks. The dispatch layer that every language binding shares is
+  `#![forbid(unsafe_code)]`.
+- **WebAssembly.** The `wasm` feature compiles the same library to
+  `wasm32-unknown-unknown` and exports every parameter set to JavaScript.
+  [`examples/wasm_demo`](examples/wasm_demo) runs all of them in a browser.
+- **Other languages.** C, Go, Python, PHP and TypeScript packages sit over
+  one C ABI and a Node.js addon. Every package checks the same known answers.
+  See [Language bindings](#language-bindings).
+- **Hardening.** Secret-dependent paths are branchless, with an ARM64
+  NEON int16 NTT for ML-KEM, the AArch64 DIT guard, and wiping of secrets with
+  `zeroize`. [Security](#security) states what is checked and what is not.
+- **Optional `no_std`.** The `kem`, `dsa` and `slh` modules need the `std`
+  feature (on by default). The `no_std` builds provide the modular arithmetic
+  and NTT only.
 
 | NIST security category | KEM | Lattice signature | Hash-based signature |
 |---|---|---|---|
