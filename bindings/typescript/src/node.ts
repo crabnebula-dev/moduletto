@@ -4,29 +4,10 @@
  * WebAssembly if there is none. MODULETTO_BACKEND=native or =wasm forces one.
  */
 
-import { createRequire } from "node:module";
-import { setBackend, type Backend } from "./core.js";
+import { setBackend } from "./core.js";
+import { loadBackend } from "./load.js";
 
-const require = createRequire(import.meta.url);
-
-function load(): Backend {
-  const want = process.env["MODULETTO_BACKEND"];
-  if (want !== undefined && want !== "native" && want !== "wasm") {
-    throw new Error(`moduletto: MODULETTO_BACKEND must be "native" or "wasm", not "${want}"`);
-  }
-  if (want !== "wasm") {
-    try {
-      return require("../native/moduletto.node") as Backend;
-    } catch (e) {
-      if (want === "native") {
-        throw e;
-      }
-    }
-  }
-  return require("../wasm/node/moduletto.js") as Backend;
-}
-
-setBackend(load());
+setBackend(loadBackend());
 
 /** Nothing to do on Node.js; here so that code can call it on every platform. */
 export async function init(): Promise<void> {}

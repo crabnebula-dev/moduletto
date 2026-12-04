@@ -20,6 +20,10 @@
       "types": "./dist/web.d.ts",
       "default": "./dist/web.js"
     },
+    "./webcrypto": {
+      "types": "./dist/webcrypto.d.ts",
+      "node": "./dist/webcrypto.js"
+    },
     "./wasm/web/moduletto_bg.wasm": "./wasm/web/moduletto_bg.wasm"
   },
   "files": ["dist", "native", "wasm"],

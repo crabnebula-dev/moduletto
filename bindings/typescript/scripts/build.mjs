@@ -46,3 +46,5 @@ if (!args.has("--no-wasm")) {
 }
 
 run("npx", ["--prefix", pkg, "tsc", "-p", join(pkg, "tsconfig.json")]);
+// Compile-time checks of the WebCrypto typings (test/webcrypto.types.ts); nothing is emitted.
+run("npx", ["--prefix", pkg, "tsc", "-p", join(pkg, "tsconfig.types.json")]);
