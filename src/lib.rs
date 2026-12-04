@@ -85,6 +85,12 @@ pub mod dsa;
 #[cfg(feature = "std")]
 pub mod slh;
 
+// The safe API dispatched by parameter set, for the language bindings
+// (bindings/ and the `wasm` feature). Hidden: not an application API.
+#[cfg(feature = "bindings")]
+#[doc(hidden)]
+pub mod bindings;
+
 // WebAssembly bindings
 #[cfg(feature = "wasm")]
 pub mod wasm;

@@ -1,0 +1,6 @@
+# Build outputs of the language packages
+__pycache__/
+typescript/native/
+typescript/wasm/
+python/src/moduletto/*moduletto_ffi*
+php/lib/
