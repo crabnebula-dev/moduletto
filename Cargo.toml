@@ -12,6 +12,14 @@ repository = "https://github.com/crabnebula-dev/moduletto"
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+# The language bindings (bindings/README.md). `cargo build` and `cargo test`
+# at the root still act on this crate only; pass `-p <crate>` or
+# `--workspace` for the bindings. The fuzz crate is a separate workspace.
+[workspace]
+members = [".", "bindings/c", "bindings/node"]
+default-members = ["."]
+exclude = ["fuzz"]
+
 [dependencies]
 # Constant-time primitives with inline asm barrier (side-channel hardening)
 subtle = { version = "2.6", default-features = false, features = ["core_hint_black_box"] }
@@ -27,6 +35,7 @@ getrandom = { version = "0.4", optional = true }
 
 # Optional WebAssembly support
 wasm-bindgen = { version = "0.2", optional = true }
+js-sys = { version = "0.3", optional = true }
 web-sys = { version = "0.3", features = ["Window", "Performance"], optional = true }
 
 # Math functions for no_std environments
@@ -48,7 +57,16 @@ moduletto = { path = ".", features = ["hazmat"] }
 default = ["std"]
 std = ["alloc"]
 alloc = ["libm"]
-wasm = ["wasm-bindgen", "web-sys"]
+# WebAssembly exports (src/wasm.rs): the KEM and signature API of the
+# language bindings (src/wasm/pq.rs) and the arithmetic demo of
+# examples/wasm_demo. On wasm32-unknown-unknown, randomness comes from
+# Crypto.getRandomValues: getrandom's wasm_js backend, which acts on that
+# target only and which getrandom leaves to a crate that depends on
+# wasm-bindgen, as this one does here.
+wasm = ["dep:wasm-bindgen", "dep:js-sys", "dep:web-sys", "bindings", "getrandom/wasm_js", "zeroize/alloc"]
+# The safe API dispatched by parameter set (`moduletto::bindings`, hidden),
+# for the C ABI and Node.js addon in bindings/ and for `wasm`
+bindings = ["getrandom"]
 # RNG-backed `keygen()` / `encaps(ek)` in `kem` and `keygen()` /
 # `sign_hedged()` in `dsa` and `slh`, drawing from the OS CSPRNG
 getrandom = ["dep:getrandom", "std"]

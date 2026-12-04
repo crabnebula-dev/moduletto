@@ -47,6 +47,70 @@ jobs:
           cargo build --release --examples
           cargo build --release --features ct-bench --example ct_dudect
 
+  bindings:
+    # The C ABI (bindings/c), the WebAssembly and Node.js addon crates, and
+    # the Go, Python, PHP and TypeScript packages over them, with the runner
+    # images' own toolchains. The macOS image has no Go or PHP, so those two
+    # run on Linux; macOS arm64 covers C, Python and TypeScript on the NEON
+    # and DIT paths. Every package checks the same known answers
+    # (bindings/kat.json).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # stable
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+          components: rustfmt, clippy
+      - name: Generated files are current
+        run: python3 bindings/generate.py --check
+      - name: Formatting and clippy of the binding crates
+        run: |
+          cargo fmt --all --check
+          cargo clippy --release --features bindings --all-targets -- -D warnings
+          cargo clippy --release -p moduletto-ffi -p moduletto-node --all-targets -- -D warnings
+          cargo clippy --release --lib --features wasm --target wasm32-unknown-unknown -- -D warnings
+      - name: Rust tests of the dispatch layer (feature bindings) and the C ABI
+        run: |
+          cargo test --release --features bindings --lib bindings::
+          cargo test --release -p moduletto-ffi
+      - name: C
+        run: bindings/c/tests/run.sh
+      - name: Python
+        working-directory: bindings/python
+        run: PYTHONPATH=src python3 -m unittest discover -s tests -v
+      - name: Go
+        if: runner.os == 'Linux'
+        working-directory: bindings/go
+        run: |
+          go version
+          test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
+          go vet ./...
+          go test -v ./...
+      - name: PHP
+        if: runner.os == 'Linux'
+        working-directory: bindings/php
+        run: |
+          php --version
+          php -d ffi.enable=1 -m | grep -qi '^ffi$' || { echo "PHP has no FFI extension"; exit 1; }
+          php -d ffi.enable=1 tests/run.php
+      - name: wasm-bindgen CLI at the version in Cargo.lock
+        run: |
+          version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print }' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$version" --locked
+      - name: TypeScript, native addon and WebAssembly
+        working-directory: bindings/typescript
+        run: |
+          node --version
+          npm install --no-audit --no-fund
+          node scripts/build.mjs
+          MODULETTO_BACKEND=native node --test test/*.test.mjs
+          MODULETTO_BACKEND=wasm node --test test/*.test.mjs
+
   constant-time:
     # Two complementary checks of the secret-dependent paths; see
     # audits/README.md, "Timing verification".

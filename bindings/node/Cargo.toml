@@ -1,0 +1,20 @@
+[package]
+name = "moduletto-node"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "Node.js native addon (N-API) of moduletto for the TypeScript package"
+repository = "https://github.com/crabnebula-dev/moduletto"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+moduletto = { path = "../..", features = ["bindings"] }
+napi = { version = "3", default-features = false, features = ["napi4"] }
+napi-derive = "3"
+zeroize = { version = "1.8", default-features = false, features = ["alloc"] }
+
+[build-dependencies]
+napi-build = "2"
