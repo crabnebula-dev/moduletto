@@ -132,6 +132,11 @@ jobs:
           node scripts/build.mjs
           MODULETTO_BACKEND=native node --test test/*.test.mjs
           MODULETTO_BACKEND=wasm node --test test/*.test.mjs
+      - name: WebAssembly benchmark as a smoke test of every export
+        # One short sample per operation: bench.js checks each result before
+        # timing it, including the arithmetic exports that no binding wraps.
+        # The timings themselves are not looked at.
+        run: node examples/wasm_demo/bench.mjs --quick --slow --pkg bindings/typescript/wasm/web
 
   constant-time:
     # Two complementary checks of the secret-dependent paths; see

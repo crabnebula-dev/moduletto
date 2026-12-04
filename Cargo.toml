@@ -36,7 +36,6 @@ getrandom = { version = "0.4", optional = true }
 # Optional WebAssembly support
 wasm-bindgen = { version = "0.2", optional = true }
 js-sys = { version = "0.3", optional = true }
-web-sys = { version = "0.3", features = ["Window", "Performance"], optional = true }
 
 # Math functions for no_std environments
 libm = { version = "0.2", optional = true }
@@ -68,7 +67,7 @@ alloc = ["libm"]
 # Crypto.getRandomValues: getrandom's wasm_js backend, which acts on that
 # target only and which getrandom leaves to a crate that depends on
 # wasm-bindgen, as this one does here.
-wasm = ["dep:wasm-bindgen", "dep:js-sys", "dep:web-sys", "bindings", "getrandom/wasm_js", "zeroize/alloc"]
+wasm = ["dep:wasm-bindgen", "dep:js-sys", "bindings", "getrandom/wasm_js", "zeroize/alloc"]
 # The safe API dispatched by parameter set (`moduletto::bindings`, hidden),
 # for the C ABI and Node.js addon in bindings/ and for `wasm`
 bindings = ["getrandom"]
@@ -114,16 +113,12 @@ path = "examples/bench_no_std.rs"
 [[example]]
 name = "wasm_usage"
 path = "examples/wasm_usage.rs"
-required-features = ["std"]
+required-features = ["std", "getrandom"]
 
 [[example]]
 name = "hybrid_pq_aes"
 path = "examples/hybrid_pq_aes.rs"
 required-features = ["std"]
-
-[[example]]
-name = "bench_wasm"
-path = "examples/bench_wasm.rs"
 
 [[example]]
 name = "ct_dudect"

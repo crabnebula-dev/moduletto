@@ -1,41 +1,25 @@
 #!/bin/bash
-# Simple HTTP server for WASM demo
+# Serves the demo at http://localhost:8080 (or the port given as $1).
+# The page loads ES modules, a module worker and WebAssembly, none of which
+# work from file:// URLs.
+set -euo pipefail
 
-# pkg/ is a wasm-pack build artifact and is gitignored, so a fresh or cleaned
-# tree has no moduletto.js and the page returns 404. Check for it before serving.
 cd "$(dirname "$0")"
+port="${1:-8080}"
+
+# pkg/ is a build product and is not in git.
 if [ ! -f pkg/moduletto.js ]; then
-    echo "❌ pkg/moduletto.js is missing — the WASM package has not been built."
-    echo ""
-    echo "Build it first:"
-    echo "  ./build.sh"
-    echo ""
-    echo "(build.sh needs wasm-pack and the wasm32 target:"
-    echo "   brew install wasm-pack   # or: cargo install wasm-pack"
-    echo "   rustup target add wasm32-unknown-unknown)"
+    echo "pkg/moduletto.js is missing: the WebAssembly package has not been built." >&2
+    echo "Build it first with ./build.sh" >&2
     exit 1
 fi
 
-echo "🌐 Starting HTTP server for Moduletto WASM demo..."
-echo ""
-echo "Server will be available at:"
-echo "  http://localhost:8080"
-echo ""
-echo "Press Ctrl+C to stop the server"
-echo ""
-
-# Try python3 first, then python, then node
-if command -v python3 &> /dev/null; then
-    python3 -m http.server 8080
-elif command -v python &> /dev/null; then
-    python -m http.server 8080
-elif command -v npx &> /dev/null; then
-    npx http-server -p 8080
+echo "Moduletto WebAssembly demo: http://localhost:$port (Ctrl+C stops it)"
+if command -v python3 >/dev/null; then
+    exec python3 -m http.server "$port" --bind 127.0.0.1
+elif command -v npx >/dev/null; then
+    exec npx http-server -a 127.0.0.1 -p "$port"
 else
-    echo "❌ Error: No HTTP server found!"
-    echo ""
-    echo "Install one of the following:"
-    echo "  • Python 3: https://python.org"
-    echo "  • Node.js: https://nodejs.org"
+    echo "Neither python3 nor npx was found to serve the files." >&2
     exit 1
 fi
