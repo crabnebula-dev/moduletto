@@ -152,9 +152,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("== NTT over {KYBER_N} coefficients ==");
     let mut f = NTTPoly::zero();
     let mut g = NTTPoly::zero();
-    for i in 0..KYBER_N {
-        f.coeffs[i] = KyberCoeff::ct_new(i as i64 * 17 + 42);
-        g.coeffs[i] = KyberCoeff::ct_new(i as i64 * 23 + 7);
+    for (i, (x, y)) in f.coeffs.iter_mut().zip(g.coeffs.iter_mut()).enumerate() {
+        *x = KyberCoeff::ct_new(i as i64 * 17 + 42);
+        *y = KyberCoeff::ct_new(i as i64 * 23 + 7);
     }
     let round_trip = f.ct_ntt().ct_intt();
     assert!(f
@@ -167,9 +167,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The product in Z_q[X]/(X^256 + 1), against the schoolbook definition.
     let product = f.ct_mul_ntt(&g);
     let mut expected = [0i64; KYBER_N];
-    for i in 0..KYBER_N {
-        for j in 0..KYBER_N {
-            let term = f.coeffs[i].value() * g.coeffs[j].value() % KYBER_Q;
+    for (i, x) in f.coeffs.iter().enumerate() {
+        for (j, y) in g.coeffs.iter().enumerate() {
+            let term = x.value() * y.value() % KYBER_Q;
             let k = (i + j) % KYBER_N;
             // X^256 = -1: terms that wrap around change sign.
             let sign = if i + j < KYBER_N { 1 } else { -1 };
