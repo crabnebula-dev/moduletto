@@ -1184,9 +1184,13 @@ export class Moduletto {
     algorithm: webcrypto.AlgorithmIdentifier,
     lengthOrAdditionalAlgorithm?: number | null | webcrypto.AlgorithmIdentifier,
   ): boolean {
-    const platformSupports = (
-      this.#platform.subtle.constructor as { supports?: (...args: unknown[]) => boolean }
-    ).supports;
+    // A static method that checks its receiver, so it is called on the
+    // constructor it came from.
+    const platformCtor = this.#platform.subtle.constructor as { supports?: (...args: unknown[]) => boolean };
+    const platformSupports =
+      typeof platformCtor.supports === "function"
+        ? (...args: unknown[]): boolean => platformCtor.supports!(...args)
+        : undefined;
     const name = (typeof algorithm === "string" ? algorithm : algorithm?.name)?.toLowerCase();
     const set = SETS.find((s) => s.name.toLowerCase() === name && this.algorithms.includes(s.name));
     if (set === undefined) {

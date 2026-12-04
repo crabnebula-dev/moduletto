@@ -383,6 +383,18 @@ test("supports", () => {
     assert.equal(moduletto.supports("encrypt", name), false);
   }
   assert.equal(moduletto.supports("generateKey", "No-Such-Algorithm"), false);
+
+  // The platform's `supports` is static and checks its receiver, as Node's does.
+  class Checked {
+    static supports(operation, algorithm) {
+      if (this !== Checked) throw new TypeError("Illegal invocation");
+      return operation === "importKey" && algorithm === "AES-GCM";
+    }
+  }
+  const checked = new Moduletto({ platform: { subtle: new Checked(), getRandomValues: (a) => a } });
+  assert.equal(checked.supports("encapsulateKey", "ML-KEM-768", "AES-GCM"), true);
+  assert.equal(checked.supports("encapsulateKey", "ML-KEM-768", "HMAC"), false);
+  assert.equal(checked.supports("digest", "SHA-256"), false);
 });
 
 test("install and uninstall replace globalThis.crypto", async () => {
