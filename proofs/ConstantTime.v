@@ -1,9 +1,20 @@
 (** * Moduletto: Constant-Time Primitive Correctness Proofs
 
-    Formal verification of the branchless constant-time primitives:
-    ct_is_zero, ct_select, ct_swap, ct_lt, ct_eq.
+    Functional properties of hand-written models (over Z) of the branchless
+    primitives in src/modn_ct.rs.
 
-    These proofs correspond to the Rust code in src/modn_ct.rs.
+    Proved here: [ct_select] and [ct_swap] return the right operand for
+    choice 0 and 1; [ct_lt] (the sign-shift formula) is correct for
+    operands in [0, 2^62).
+
+    Supporting lemmas only: for ct_is_zero, that x | -x = 0 iff x = 0; for
+    ct_eq, that x xor y = 0 iff x = y. The fixed-width shift formula of
+    ct_is_zero is not proved to implement [ct_is_zero_spec], and ct_eq has
+    no model.
+
+    The models are written by hand from the Rust code; there is no proof
+    that the Rust (or the [subtle] crate it uses) refines them, and nothing
+    here concerns timing.
 *)
 
 From Stdlib Require Import ZArith.

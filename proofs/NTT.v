@@ -1,14 +1,22 @@
 (** * Moduletto: NTT (Number Theoretic Transform) Properties
 
-    Formal verification of key NTT properties used in Moduletto's
-    Kyber-512 implementation.
+    Properties of the Kyber NTT parameters, and of a mathematical model of
+    one NTT evaluation point.
 
-    We prove:
-    1. Primitive root of unity properties for q=3329, zeta=17
-    2. NTT is a linear map (preserves addition)
-    3. Pointwise multiplication in NTT domain corresponds to
-       polynomial multiplication in coefficient domain
-    4. Forward/inverse NTT roundtrip (abstract)
+    Proved here:
+    1. Parameter facts for q = 3329, zeta = 17: zeta^256 = 1 and
+       zeta^128 = -1 (so zeta has order exactly 256), 128 * 3303 = 1 mod q,
+       and q has no prime factor up to 53 < sqrt(q) (so q is prime).
+    2. Additivity of [ntt_eval_point], the evaluation of a coefficient list
+       at one point: NTT(a + b) = NTT(a) + NTT(b) at every point.
+
+    Not proved here: that pointwise multiplication in the NTT domain matches
+    polynomial multiplication, the forward/inverse round trip, homogeneity,
+    and anything about the Rust code. The incomplete Kyber NTT and its
+    pair-wise base multiplication, the butterfly loops, the inverse
+    transform, word-size bounds and the NEON (Montgomery) backend are not
+    modelled; the crate's unit tests and fuzz targets check those against
+    schoolbook multiplication instead.
 *)
 
 From Stdlib Require Import ZArith.

@@ -260,9 +260,30 @@ noise sampling.
 
 ## Performance
 
-Full ML-KEM-512 KEM session (keygen + encaps + decaps) on Apple M5. LibOQS was
-rebuilt and re-measured on the same machine, in the same session, with the same
-10,000-iteration methodology. Both implementations pass the same NIST ACVP vectors:
+The public API, as applications call it (`cargo bench --bench api`), on
+Apple M5, rustc 1.98.1, release profile; Criterion medians, 95% intervals
+within ±1%. These calls include the input checks, DIT, wiping and the stack
+scrub:
+
+| ML-KEM | 512 | 768 | 1024 |
+|---|---:|---:|---:|
+| `keygen_derand` | 5.43 µs | 8.89 µs | 13.02 µs |
+| `encaps_derand` | 6.37 µs | 10.34 µs | 14.64 µs |
+| `decaps` | 10.23 µs | 15.53 µs | 21.41 µs |
+| **Session** | **22.0 µs** | **34.8 µs** | **49.1 µs** |
+
+No other library was measured against this harness, so these figures make no
+claim about how the library ranks against LibOQS or anyone else.
+
+### Standalone prototype (not the library API)
+
+The table below times `examples/kyber_benchmark.rs`, a standalone ML-KEM-512
+implementation inside the example. It shares the library's NTT and hashing
+ideas but has its own key generation, encapsulation and decapsulation,
+without the library's input checks, DIT and wiping, so it is about 1.6×
+faster than the API above. LibOQS was rebuilt and re-measured on the same
+machine, in the same session, with the same 10,000-iteration methodology.
+Both pass the same NIST ACVP vectors:
 
 | Phase | Moduletto NEON i16 | LibOQS 0.16.0 | LibOQS 0.15.0 | Kyber C Reference |
 |-------|:------------------:|:-------------:|:-------------:|:-----------------:|
@@ -272,7 +293,10 @@ rebuilt and re-measured on the same machine, in the same session, with the same
 | **Total** | **13.7–14.1 us** | 16.19 us | 20.43 us | 47.87 us |
 | Sessions/sec | **~72,000** | 61,800 | 48,900 | 20,900 |
 
-moduletto is ~1.18x faster than LibOQS 0.16.0, and faster in all three phases.
+The prototype is ~1.18x faster than LibOQS 0.16.0. That compares the
+prototype, not the hardened library API, with LibOQS: a like-for-like
+comparison (same session, equivalent validation, randomness, wiping and
+DIT settings, both through their public APIs) has not been run.
 
 > LibOQS 0.16.0 (released 2026-07-09) is itself 1.26x faster than 0.15.0 at
 > ML-KEM-512, so comparisons against the older release overstate our lead.
@@ -317,10 +341,14 @@ A standalone Kyber-512 KEM implementation featuring:
 - **SHA3-256/512, SHAKE-128/256** -- Complete hash suite for Kyber key derivation and sampling
 - **Full KEM flow** -- keygen, encapsulation, decapsulation with implicit rejection (FO transform)
 
-### Hybrid Post-Quantum Encryption (`examples/hybrid_pq_aes.rs`)
+### Post-quantum KEM/DEM encryption (`examples/hybrid_pq_aes.rs`)
 
-ML-KEM-512 + AES-256-GCM, the key-encapsulation pattern used in TLS 1.3 and
-Signal's PQXDH, built on the library's `moduletto::kem::ml_kem_512`:
+ML-KEM-512 + AES-256-GCM as an unauthenticated KEM/DEM, built on the
+library's `moduletto::kem::ml_kem_512`. It shares with TLS 1.3 and Signal's
+PQXDH only the idea of a KEM feeding a symmetric cipher: it has no sender or
+key authentication, no classical (ECDH) contribution, and no transcript key
+schedule, so it is a demonstration, not a protocol to copy (see the
+example's header).
 
 ```bash
 cargo run --release --example hybrid_pq_aes
@@ -331,7 +359,9 @@ cargo run --release --example hybrid_pq_aes
 2. AES-256-GCM encrypts arbitrary plaintext with the shared secret
 3. Tamper detection: a changed AES ciphertext fails the GCM tag; a changed
    KEM ciphertext yields the implicit-rejection key, so the tag fails too
-4. Decapsulation keys and shared secrets are held in `Zeroizing` and wiped on drop
+4. Seeds, decapsulation keys, shared secrets and the decrypted plaintext are
+   held in `Zeroizing`; `aes-gcm`'s `zeroize` feature wipes the AES key
+   schedule and GHASH state on drop. Compiler temporaries are not covered
 
 ## Usage
 
@@ -455,13 +485,27 @@ Kyber's modulus q=3329 fits in 12 bits. Using i16 coefficients with ARM64 NEON i
 
 ## Formal Verification (`proofs/`)
 
-The arithmetic behind the constant-time layer is proved functionally correct
-in Coq (Rocq 9.1), with an accompanying OCaml test harness. The proofs cover
-what the branchless formulas compute, not the timing of compiled code (see
-[Security](#security)).
+The Rocq 9.1 proofs establish properties of hand-written mathematical
+models (over the integers) of selected formulas: the Barrett reductions,
+the branchless addition, subtraction, select, swap and less-than, and facts
+about the Kyber NTT parameters. They are not proofs about the Rust code:
+there is no refinement proof linking the models to `src/`, and the Rust
+implementation, the NEON (Montgomery) backend and the timing of compiled
+code are **not formally verified**. The table below maps each claim to its
+theorem; anything not in it is checked by tests, not proofs.
 
-The proofs cover the Kyber-parameter arithmetic (q = 3329) and NTT. They do
-not yet cover ML-DSA: its NTT over q = 8380417, the Montgomery reduction and
+| Claim | Theorem | Scope |
+|-------|---------|-------|
+| Rounding Barrett reduction gives `x mod N` for `0 <= x < N^2` | `BarrettReduction.v`: `barrett_reduce_correct`, `barrett_reduce_in_range`, `barrett_kyber_correct` | Integer model with stated hypotheses |
+| The portable NTT's lazy `fq_reduce` is congruent and bounded for q = 3329 | `fq_reduce_congruent`, `fq_reduce_bound`, `fq_reduce_kyber`, `lazy_mu_value` | Integer model of the portable kernel; not the ARM64 NEON Montgomery path |
+| Branchless add/sub equal the branching versions, correct mod N and in range | `ModularArithmetic.v`: `ct_mod_add_equiv_vt`, `ct_mod_add_correct`, `ct_mod_sub_equiv_vt`, `ct_mod_sub_correct` | Model with the sign shift abstracted as a mask |
+| Variable-time add/sub/neg and the multiplication model stay in `[0, N)`; basic identities | `vt_mod_*_correct`, `vt_mod_*_in_range`, `mod_mul_in_range`, `mod_add_*`, `mod_mul_*` | Model; constant-time negation and `ct_new` are not modelled |
+| `ct_select`, `ct_swap` pick the right operand; `ct_lt` is correct on `[0, 2^62)` | `ConstantTime.v`: `ct_select_0/1/binary`, `ct_swap_0/1`, `ct_lt_correct`, `ct_lt_not` | Model |
+| `ct_is_zero`, `ct_eq` | Supporting lemmas only (`lor_neg_zero`, `lor_neg_nonzero`, `xor_eq_zero`, `xor_neq_nonzero`) | The shift formula is not proved against `ct_is_zero_spec`; `ct_eq` has no model |
+| zeta = 17 has order 256 mod 3329; 128^(-1) = 3303; 3329 is prime | `NTT.v`: `zeta_256_is_1`, `zeta_128_is_neg1`, `zeta_*_neq_1`, `n_inv_correct`, `kyber_q_not_div_*` | Parameter facts |
+| The NTT evaluation map is additive | `ntt_additive_point` | Model of one evaluation point; no multiplication correspondence, round trip or butterfly model |
+
+The proofs do not cover ML-DSA: its NTT over q = 8380417, the Montgomery reduction and
 the `Decompose` and `Power2Round` formulas in `src/dsa.rs` are checked by
 unit tests instead. Those tests compare the NTT with a schoolbook product
 and with Algorithm 41 as written, and compare `Decompose` and `Power2Round`
@@ -507,10 +551,10 @@ Rocq 9.1 container (`proofs` job in `.github/workflows/ci.yml`).
 
 ### Coq proofs
 
-- **`ModularArithmetic.v`** -- Correctness of branchless CT add/sub/neg (equivalence to branching versions, correctness mod N, range closure, algebraic properties)
-- **`BarrettReduction.v`** -- Barrett reduction produces `x mod N` for inputs < N^2, with quotient approximation bounds and Kyber-3329 instantiation
-- **`ConstantTime.v`** -- ct_select, ct_swap (XOR swap), ct_lt, ct_is_zero: functional correctness of all branchless primitives
-- **`NTT.v`** -- Kyber parameter verification: zeta=17 is a primitive 256th root of unity mod 3329, 128^(-1) = 3303 mod 3329, primality of 3329; additivity of the NTT evaluation map (proved by induction over the coefficient list)
+- **`ModularArithmetic.v`** -- Models of branchless add/sub (equivalence to the branching versions, correctness mod N, range closure), variable-time negation, and algebraic properties. Constant-time negation is not modelled
+- **`BarrettReduction.v`** -- Barrett reduction produces `x mod N` for inputs < N^2, with quotient approximation bounds and Kyber-3329 instantiation, over the integers
+- **`ConstantTime.v`** -- Models of ct_select, ct_swap (XOR swap) and ct_lt, proved correct; supporting lemmas for ct_is_zero and ct_eq, whose formulas are not proved
+- **`NTT.v`** -- Kyber parameter facts: zeta=17 has order 256 mod 3329, 128^(-1) = 3303 mod 3329, 3329 is prime; additivity of the NTT evaluation map (by induction over the coefficient list). No multiplication or round-trip theorem
 
 ### OCaml test harness
 

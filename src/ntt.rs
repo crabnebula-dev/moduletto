@@ -974,9 +974,10 @@ impl NTTPoly {
     /// canonicalisation, is expressed as mask arithmetic
     /// (`v + (q & (v >> 63))`) rather than a comparison.
     ///
-    /// One platform caveat: this assumes 64-bit integer multiply is
-    /// fixed-latency, which holds on all 64-bit cores but not on some
-    /// 32-bit microcontrollers with early-terminating multipliers.
+    /// Platform caveat: branch-free is not the same as constant-time. On
+    /// AArch64, multiplies are operand-dependent unless `PSTATE.DIT` is set
+    /// (see [`crate::dit`]; wrap secret use in [`crate::dit::with_dit`]), and
+    /// some 32-bit microcontrollers have early-terminating multipliers.
     ///
     /// # Performance
     ///

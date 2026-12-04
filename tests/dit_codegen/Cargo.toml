@@ -1,0 +1,17 @@
+# Probes for tests/dit_codegen/check.py, which reads the emitted AArch64
+# assembly. Not a test target of the main crate; its own workspace.
+[package]
+name = "dit-codegen-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+moduletto = { path = "../.." }
+
+[workspace]
+members = ["."]

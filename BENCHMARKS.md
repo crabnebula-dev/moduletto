@@ -25,7 +25,8 @@ the best of 7 repeats of a loop over the operation, timed with
 `Instant::now()` by a throwaway harness that is not in the repository. These
 calls include the input checks, DIT and the stack scrub, so they are slower
 than the session table below, which times `examples/kyber_benchmark.rs`.
-The figures were not compared with another library.
+The figures were not compared with another library. They are superseded by
+the committed Criterion harness at the end of this section.
 
 | ML-KEM (FIPS 203) | 512 | 768 | 1024 |
 |---|---:|---:|---:|
@@ -61,6 +62,39 @@ iteration than ML-DSA-65 but rejects less often.
 SLH-DSA computes one SHAKE256 at a time with the scalar Keccak. It does not
 yet use the two-lane FEAT_SHA3 Keccak that ML-KEM and ML-DSA use for
 sampling.
+
+### Criterion harness `benches/api.rs` (2026-12-03, later)
+
+`cargo bench --bench api`: the same entry points, derandomised for
+repeatability, on the same machine and compiler, after the DIT barrier fix of
+the second external review (finding M01). Criterion medians; every 95%
+interval is within ±1% of its median.
+
+| ML-KEM | 512 | 768 | 1024 |
+|---|---:|---:|---:|
+| `keygen_derand` | 5.43 µs | 8.89 µs | 13.02 µs |
+| `encaps_derand` | 6.37 µs | 10.34 µs | 14.64 µs |
+| `decaps` | 10.23 µs | 15.53 µs | 21.41 µs |
+
+| ML-DSA | 65 | 87 |
+|---|---:|---:|
+| `keygen_internal` | 39.31 µs | 58.40 µs |
+| `sign` (deterministic, one fixed key and message) | 357.38 µs | 319.17 µs |
+| `verify` | 44.94 µs | 66.22 µs |
+
+ML-DSA signing time depends on the number of rejection-loop iterations, so a
+single key and message (here ML-DSA-87's happens to need fewer than
+ML-DSA-65's) is not an average.
+
+| SLH-DSA-SHAKE | 256s | 256f |
+|---|---:|---:|
+| `keygen_internal` | 69.83 ms | 4.39 ms |
+| `sign` (deterministic) | not run (about 1 s) | 88.59 ms |
+| `verify` | 1.19 ms | 2.31 ms |
+
+The full-session ML-KEM table below times the standalone prototype in
+`examples/kyber_benchmark.rs`, not this API. No same-session comparison of
+the public API with LibOQS has been made.
 
 ---
 
@@ -170,8 +204,9 @@ Criterion, before → after, same machine and session:
 - **Lazy reduction.** With q = 3329 in a 64-bit register there are ~50 spare
   bits, so coefficients stay in a redundant centred representation through all
   seven layers and are canonicalised once at the end. Only multiplies are
-  reduced, by a branchless rounding Barrett step — proved correct in
-  `proofs/BarrettReduction.v` (`fq_reduce_bound`, `fq_reduce_kyber`).
+  reduced, by a branchless rounding Barrett step — an integer model of it is
+  proved correct in `proofs/BarrettReduction.v` (`fq_reduce_bound`,
+  `fq_reduce_kyber`); the Rust code and the NEON Montgomery path are not.
 - **Constant-time became branchless rather than barrier-guarded.** The old
   `ct_ntt` paid a `subtle` barrier per operation — three per butterfly, 2688 per
   transform — to stop the compiler folding a `select` into a branch. The lazy

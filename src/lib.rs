@@ -2,13 +2,15 @@
 //!
 //! Optimised modular arithmetic and NTT for lattice cryptography: a
 //! compile-time-fixed-modulus scalar type, a constant-time layer whose
-//! arithmetic is proved correct in Coq, a Kyber-parameter NTT with an ARM64
+//! formulas have Coq-proved integer models, a Kyber-parameter NTT with an ARM64
 //! NEON backend, ML-KEM-512/768/1024 (FIPS 203) in [`kem`], pure ML-DSA-65
 //! and ML-DSA-87 (FIPS 204) in [`dsa`], and pure SLH-DSA-SHAKE-256s/f
 //! (FIPS 205) in [`slh`]. The NIST security category 5 sets are
 //! `kem::ml_kem_1024`, `dsa::ml_dsa_87` and the two in `slh`. The Coq proofs
-//! cover the Kyber-parameter arithmetic and NTT only, not the ML-DSA NTT
-//! over q = 8380417.
+//! are about hand-written models of selected Kyber-parameter formulas (see
+//! the README's claim-to-theorem table), not about this Rust code, which is
+//! not formally verified; they do not touch the ML-DSA NTT over
+//! q = 8380417.
 //!
 //! The constant-time claims in this crate describe the shape of the code (no
 //! secret-dependent branch, memory access or division), measured with dudect
@@ -39,8 +41,9 @@
 //! 2. **Lazy reduction.** With q = 3329 in a 64-bit register there are ~50
 //!    spare bits, so the NTT keeps coefficients in a redundant centred
 //!    representation and canonicalises once at the end. Only multiplies are
-//!    reduced, via a branchless rounding Barrett step (proved correct in
-//!    `proofs/BarrettReduction.v`).
+//!    reduced, via a branchless rounding Barrett step (an integer model of
+//!    it is proved correct in `proofs/BarrettReduction.v`; the ARM64 NEON
+//!    path uses Montgomery reduction instead, which is not proved).
 //!
 //! 3. **Vectorisation requires a narrow element type.** AArch64 has no 64-bit
 //!    SIMD multiply, so an i64 NTT cannot vectorise its multiplies. Narrowing

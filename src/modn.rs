@@ -169,10 +169,11 @@ impl<const N: i64> ModN<N> {
         Self { value: 0 }
     }
 
-    /// Creates one (multiplicative identity).
+    /// Creates one (multiplicative identity), in canonical form: `1 % N`,
+    /// which is 0 for the modulus 1, where every value is 0.
     pub const fn one() -> Self {
         let () = Self::VALID_MODULUS;
-        Self { value: 1 }
+        Self { value: 1 % N }
     }
 
     /// Checks if this value is zero.
@@ -180,9 +181,10 @@ impl<const N: i64> ModN<N> {
         self.value == 0
     }
 
-    /// Checks if this value is one.
+    /// Checks if this value is one (the residue of 1, so always true for
+    /// the modulus 1).
     pub const fn is_one(self) -> bool {
-        self.value == 1
+        self.value == 1 % N
     }
 
     /// Computes self^exp using fast exponentiation (square-and-multiply).
@@ -380,6 +382,61 @@ pub type Mersenne31 = ModN<2147483647>;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every safe constructor and operation keeps values canonical
+    /// (`0 <= value < N`) at the smallest moduli, and the identities agree
+    /// with `new` (the 2026-12-03 external review, finding L01: `one()` was
+    /// the non-canonical 1 for the modulus 1).
+    #[test]
+    fn identities_are_canonical_at_the_smallest_moduli() {
+        use crate::ConstantTimeOps;
+        fn check<const N: i64>() {
+            type M<const N: i64> = ModN<N>;
+            let canonical =
+                |x: M<N>| assert!((0..N).contains(&x.value()), "N = {N}: {}", x.value());
+            let one = M::<N>::one();
+            assert_eq!(one, M::<N>::new(1), "N = {N}");
+            assert_eq!(one, M::<N>::ct_new(1), "N = {N}");
+            assert!(one.is_one() && M::<N>::new(1).is_one());
+            assert!(M::<N>::new(N + 1).is_one());
+            assert_eq!(M::<N>::zero().is_one(), N == 1);
+            let samples = [i64::MIN + 1, -N - 1, -1, 0, 1, N - 1, N, N + 1, i64::MAX];
+            for &a in &samples {
+                for &b in &samples {
+                    let (x, y) = (M::<N>::new(a), M::<N>::ct_new(b));
+                    for v in [
+                        x,
+                        y,
+                        x + y,
+                        x - y,
+                        x * y,
+                        -x,
+                        x.pow(0),
+                        x.pow(3),
+                        x.ct_add(y),
+                        x.ct_sub(y),
+                        x.ct_mul(y),
+                        x.ct_neg(),
+                    ] {
+                        canonical(v);
+                    }
+                    assert_eq!(x.pow(0), one);
+                    assert_eq!(x * one, x);
+                    if let Some(inv) = x.inverse() {
+                        canonical(inv);
+                        assert_eq!(x * inv, one);
+                    }
+                }
+            }
+            canonical(one + one);
+            canonical(M::<N>::zero().pow(0));
+        }
+        check::<1>();
+        check::<2>();
+        check::<3>();
+        check::<3329>();
+        check::<8380417>();
+    }
 
     #[test]
     fn test_basic_creation() {
