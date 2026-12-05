@@ -13,7 +13,7 @@ Python, PHP and TypeScript.
 | [`go/`](go) | Go package, cgo over the static C library | Go |
 | [`python/`](python) | Python package, ctypes over the shared C library | none |
 | [`php/`](php) | PHP package, FFI over the shared C library | none |
-| [`typescript/`](typescript) | TypeScript package: the native addon on Node.js, WebAssembly elsewhere | tsc |
+| [`typescript/`](typescript) | TypeScript package: the native addon on Node.js, WebAssembly elsewhere; also a WebCrypto interface (`Moduletto`, a stand-in for `globalThis.crypto`) | tsc |
 
 ## What is exposed
 

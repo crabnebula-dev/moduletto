@@ -480,7 +480,7 @@ feature; see
 | Go | [`bindings/go`](bindings/go) | the C library (cgo) |
 | Python | [`bindings/python`](bindings/python) | the C library (ctypes) |
 | PHP | [`bindings/php`](bindings/php) | the C library (FFI) |
-| TypeScript | [`bindings/typescript`](bindings/typescript) | a native Node.js addon, or WebAssembly |
+| TypeScript | [`bindings/typescript`](bindings/typescript), with a [WebCrypto interface](bindings/typescript/README.md#webcrypto-interface) | a native Node.js addon, or WebAssembly |
 
 Only the safe API is exposed: key generation (random or seeded),
 encapsulation, decapsulation and key checks for ML-KEM-512/768/1024; key

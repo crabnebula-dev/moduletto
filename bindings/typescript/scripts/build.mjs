@@ -46,3 +46,11 @@ if (!args.has("--no-wasm")) {
 }
 
 run("npx", ["--prefix", pkg, "tsc", "-p", join(pkg, "tsconfig.json")]);
+// Compile-time checks of the WebCrypto typings; nothing is emitted. A
+// project's types decide what `globalThis.crypto` is, so there are three:
+// DOM and Node.js types together, Node.js types alone
+// (test/webcrypto.types.ts), and a browser project without Node.js types,
+// which reads the declarations just built (test/webcrypto.dom.ts).
+for (const project of ["tsconfig.types.json", "tsconfig.node.json", "tsconfig.dom.json"]) {
+  run("npx", ["--prefix", pkg, "tsc", "-p", join(pkg, project)]);
+}
