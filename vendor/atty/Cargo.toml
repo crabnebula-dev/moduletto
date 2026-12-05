@@ -1,0 +1,13 @@
+[package]
+name = "atty"
+# 0.2.15 is not on crates.io: this is a local replacement for atty 0.2.14
+# (README.md), above the range of GHSA-g98v-hv3f-hcfr (<= 0.2.14) and
+# semver-compatible with the `^0.2` that clap 2 asks for.
+version = "0.2.15"
+description = "Replacement for the unmaintained atty 0.2.14 over std::io::IsTerminal"
+license = "MIT"
+edition = "2021"
+rust-version = "1.70"
+publish = false
+
+[dependencies]
