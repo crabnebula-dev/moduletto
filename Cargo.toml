@@ -15,9 +15,9 @@ crate-type = ["cdylib", "rlib"]
 # The language bindings (bindings/README.md). `cargo build` and `cargo test`
 # at the root still act on this crate only; pass `-p <crate>` or
 # `--workspace` for the bindings. The fuzz crate is a separate workspace.
-# vendor/atty is the replacement patched in below.
+# vendor/ holds the replacements patched in below.
 [workspace]
-members = [".", "bindings/c", "bindings/node", "vendor/atty"]
+members = [".", "bindings/c", "bindings/node", "vendor/ansi_term", "vendor/atty"]
 default-members = ["."]
 exclude = ["fuzz"]
 
@@ -53,8 +53,8 @@ aes-gcm = { version = "0.11", features = ["zeroize"] }
 # `Zeroizing<Vec<u8>>` for the decrypted plaintext of that example; examples
 # and tests only (the library's own zeroize stays without alloc).
 zeroize = { version = "1.8", features = ["alloc"] }
-# Pulls in clap 2 and through it atty 0.2.14, which is unmaintained and
-# patched below (vendor/atty/README.md).
+# Pulls in clap 2 and through it atty 0.2.14 and ansi_term 0.12.1, which are
+# unmaintained and patched below (vendor/*/README.md).
 dudect-bencher = "0.7"
 # The crate itself with `hazmat`, so that the known-answer tests can reach
 # the internal interfaces without the feature being on for library users.
@@ -91,9 +91,12 @@ ct-bench = ["std"]
 # known-answer tests and fuzz targets; off by default.
 hazmat = ["std"]
 
-# atty 0.2.14 (RUSTSEC-2024-0375, RUSTSEC-2021-0145), reached only through
-# dudect-bencher -> clap 2, replaced with a crate over std::io::IsTerminal.
+# Reached only through dudect-bencher -> clap 2: atty 0.2.14
+# (RUSTSEC-2024-0375, RUSTSEC-2021-0145), replaced with a crate over
+# std::io::IsTerminal, and ansi_term 0.12.1 (RUSTSEC-2021-0139), replaced with
+# a crate that writes the same escape sequences.
 [patch.crates-io]
+ansi_term = { path = "vendor/ansi_term" }
 atty = { path = "vendor/atty" }
 
 [profile.dev]
