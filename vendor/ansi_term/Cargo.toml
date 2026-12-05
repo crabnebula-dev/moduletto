@@ -1,0 +1,11 @@
+[package]
+name = "ansi_term"
+# 0.12.2 is not on crates.io: this is a local replacement for ansi_term
+# 0.12.1 (README.md), semver-compatible with the `^0.12` that clap 2 asks for.
+version = "0.12.2"
+description = "Replacement for the unmaintained ansi_term 0.12.1, reduced to what clap 2 uses"
+license = "MIT"
+edition = "2021"
+publish = false
+
+[dependencies]
